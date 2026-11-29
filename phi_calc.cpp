@@ -25,7 +25,6 @@
 #include  "phi_enemy.h"
 #include  "phi_magic.h"
 #include  "phi_use.h"
-#include  "phi_class.h" /* PHIDM NEO extension: phi.jb job/gender */
 #include  "phi_str.h"
 #include  "ext_skills.h"
 
@@ -77,8 +76,6 @@ int sum_wp(int n)
 int df_rate(int n)
 {
   int dfp = (cd[n].aeq == nullptr ? 0 : cd[n].aeq->DFP);
-  if (jb_job(n) == 8)  /* 獣人の物理防御ボーナス (PHIDM NEO extension) */
-    dfp += jb_rate(8, 0);
   /* add for defense 20010703 */
   if (cd[n].st == ST_DEFEND)
     dfp = (100 - (100 - dfp) * 8 / 10);
@@ -92,8 +89,6 @@ int df_rate(int n)
 int mr_rate(int n)
 {
   int mrp = (cd[n].aeq == nullptr ? 0 : cd[n].aeq->MRP);
-  if (jb_job(n) == 9)  /* 魔族の魔法防御ボーナス (PHIDM NEO extension) */
-    mrp += jb_rate(9, 0);
   if (TCN_SHELL(n) < 0)
     mrp = mrp * (100 + TCN_SHELL(n)) / 100;
   else if (TCN_SHELL(n) > 0)
@@ -101,48 +96,14 @@ int mr_rate(int n)
   return (mrp);
 }
 
-/* 条件25 (HP/MP 範囲監視) の起動 (PHIDM NEO で有効化)。
- * 原典では HP/MP 変動時の load_switch(...,25) 呼び出しがコメントアウト
- * されていて条件25が発火しなかった (ADD スイッチデータ追加(HP/MP変動時)
- * 2005/11/26 Savarl.F の呼び出し側だけが無効のまま残っていた)。
- * hp_dmg/mp_dmg はスイッチ動作の中からも呼ばれるため、条件25の評価中に
- * 起きた HP/MP 変動で条件25が再帰的に再発火すると、条件25の動作が
- * ダメージ/回復を与える仕掛けが無限再帰になり得る。キャラクタ単位の
- * 評価中フラグで再入を抑止する。
- * 用途はプレイヤーがダメージを受けた時の発動が本筋のため、評価対象は
- * プレイヤーキャラクタ (CT_NORMAL) のみとする。NPC の HP/MP 変動では
- * 評価自体を行わない。
- * 発動は境界を跨いだ変動だけが対象で、変動の文脈 (種別・変動前後の
- * 実効値) を sw25_change_* 経由で評価側 (phi_data.cpp) へ渡す。 */
-static char sw25_in_eval[MAX_NTTYS];
-
-static void check_switch25(int n, int kind, int oldv, int newv)
-{
-  if (n < 0 || n >= MAX_NTTYS || cd[n].type != CT_NORMAL)
-    return;  /* プレイヤーキャラクタのみ */
-  if (sw25_in_eval[n])
-    return;
-  if (oldv == newv)
-    return;  /* 実効値が変わらなければ境界は跨がない */
-  sw25_in_eval[n] = 1;
-  sw25_change_kind = kind;
-  sw25_change_old = oldv;
-  sw25_change_new = newv;
-  load_switch(n, cd[n].x, cd[n].y, 25);
-  sw25_change_kind = -1;
-  sw25_in_eval[n] = 0;
-}
-
 /* 戻り値: 0 = 生存、1 = 死亡 (dead() 済み)、2 = 復活処理へ (raise_dead() 呼び出し側)。
  * f == 1 のとき最大 HP の成長判定と死亡判定を行い、f == 2 のとき
  * 最大 MP の成長判定 (魔法バースト) を行う。f == 2 の成長式は
  * mhp / hp を使う (元のままの癖。mp_dmg() の f == 1 と対照)。
  * PER_DICE の評価回数と短絡順序は元のままにしている。 */
-static int hp_dmg_body(int n, int p, int f)
+int hp_dmg(int n, int p, int f)
 {
   int    c;
-
-  int oldhp = cd[n].hp;
 
   if (p < 0 && n < MAX_NTTYS && TCN_AEGIS(n)) /* add for Aegis of Athena */
     p = 0;
@@ -151,14 +112,7 @@ static int hp_dmg_body(int n, int p, int f)
   if (cd[n].hp < 0)
     cd[n].hp = 0;
 
-  {
-    /* 条件25 (HP変動時)。呼び出し位置は原典のまま (死亡処理より前)。
-       変動後の値は本体末尾の上限クランプまで適用した実効値で渡す。 */
-    int newhp = cd[n].hp;
-    if (newhp > cd[n].mhp)
-      newhp = cd[n].mhp;
-    check_switch25(n, 0, oldhp, newhp);
-  }
+/*  load_switch(n,cd[n].x,cd[n].y,25); ADD スイッチデータ追加(HP/MP変動時) 2005/11/26 Savarl.F */
 
   /* change for sheil cheat 20000522 bug fix 20000623 */
   if (cd[n].mhp > 0 || (cd[n].exp < 99999999 && n < MAX_NTTYS)) {
@@ -190,9 +144,8 @@ static int hp_dmg_body(int n, int p, int f)
         && (is_kill_master || cd[n].exp < 99999999)) {
       /* 魔法バースト */
       if (cd[n].mmp < cd[n].lv[LV_WIZARD]) {
-        /* 確率は MP 系の値で計算する (f==1 側の HP 式のコピーのままだった。c-bugs 1-10) */
-        c = -p * 25 * (cd[n].mmp + cd[n].mp)
-          / (cd[n].mmp * cd[n].mp + 1);
+        c = -p * 25 * (cd[n].mhp + cd[n].hp)
+          / (cd[n].mhp * cd[n].hp + 1);
         if (PER_DICE < c) {
           cd[n].mmp++;
         }
@@ -216,17 +169,6 @@ static int hp_dmg_body(int n, int p, int f)
   return (0);
 }
 
-/* hp_dmg() 本体 (hp_dmg_body) の公開ラッパ (PHIDM NEO extension:
- * ペットシステム)。全ての HP 増減はここを通るため、ペットの
- * 被弾フック (戦闘タイマと猫の緊急回復) を戻り値 1/2 の経路も
- * 含めて一か所で拾える。本体側の戻り値と副作用は変えない。 */
-int hp_dmg(int n, int p, int f)
-{
-  int r = hp_dmg_body(n, p, f);
-  pet_on_damaged(n, p, f);
-  return r;
-}
-
 /* hp_dmg() の MP 版。f == 2 で MP が 0 になっても死亡せず MP を 1 に
  * 戻す。f == 1 の最大 MP 成長判定は、hp_dmg() と違って詠唱中断判定の
  * 内側にある (元のままの構造の違い)。成長式は 50 倍で mmp / mp を使う。 */
@@ -234,22 +176,11 @@ int mp_dmg(int n, int p, int f)
 {
   int    c;
 
-  int oldmp = cd[n].mp;
-
   cd[n].mp += p;
   if (cd[n].mp < 0)
     cd[n].mp = 0;
 
-  {
-    /* 条件25 (MP変動時)。呼び出し位置は原典のまま。変動後の値は
-       f==2 の 0→1 救済と本体末尾の上限クランプまで適用した実効値。 */
-    int newmp = cd[n].mp;
-    if (newmp == 0 && f == 2)
-      newmp = 1;
-    else if (newmp > cd[n].mmp)
-      newmp = cd[n].mmp;
-    check_switch25(n, 1, oldmp, newmp);
-  }
+/* load_switch(n,cd[n].x,cd[n].y,25); ADD スイッチデータ追加(HP/MP変動時) 2005/11/26 Savarl.F */
 
   /* change for sheil cheat 20000522 bug fix 20000623 */
   if (cd[n].mmp > 0 || (cd[n].exp < 99999999 && n < MAX_NTTYS)) {
@@ -696,9 +627,6 @@ int dice(int n)
 
 int lv_dice(int lv)
 {
-  /* lv = -1 では lv + 1 が 0 になりゼロ除算 (SIGFPE) になる (c-bugs 4-33) */
-  if (lv < 0)
-    return (0);
   /* RAND % (lv + 1) を 100 で割るため、lv が 99 以下だと常に 0。 */
   int sum = RAND % (lv + 1) / 100;
   return (sum);
@@ -820,7 +748,7 @@ int    ecn(int n, int se_t)
 int sep_calc(int n, ItemData *id)
 {
   int    sep;
-  MagicData md = {};  /* is_inherence 等、ここで設定しない要素を mdp_calc が読む (c-bugs 4-30) */
+  MagicData md;
 
   if ((id->type & IT_MASK) == IT_FOOD)
     return 0;      /* food は SE に対応するものがない */
@@ -935,7 +863,7 @@ int    analyze_numbers(int number[], int size, char *buf)
       while ((*p < '0' || '9' < *p) && *p != '\0') p++;
       if (*p == '\0') {                        /* "from -\0" */
         if (i == 0) number[i++] = 1;
-        if (i < size) number[i++] = -1;  /* 満杯時に size の先へ書かない (c-bugs 4-27) */
+        number[i++] = -1;
         return i;
       } else {
         for (to = 0; '0' <= *p && *p <= '9'; p++)
@@ -1012,8 +940,6 @@ int    analyze_hexnumbers(int number[], int size, char *buf)
       num = to + 1;
     }
   }
-  /* 終端は呼び出し側の +1 枠 (ter[257] に size=256) へ書くが、
-     戻り値が size を超えると呼び出し側が ter[size+1] へ書いてしまう (c-bugs 4-27) */
-  number[i] = -1;
-  return (i < size ? i + 1 : i);
+  number[i++] = -1;
+  return i;
 }

@@ -9,7 +9,7 @@
 # build can never overwrite a running server. Copy the binary by hand.
 
 DISTDIR	= ..
-MAKEOPT	=
+MAKEOPT	= -DSPLITLOG -DNO_SKILL
 
 SHELL	= /bin/sh
 CXX	= g++

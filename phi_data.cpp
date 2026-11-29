@@ -33,6 +33,17 @@
 #ifdef __CYGWIN32__
 #include <process.h>
 #endif
+#if !defined(__CYGWIN32__) && !defined(__MINGW32__)
+/* Gateway patch: gate_sweep の生ソケットプローブ用 */
+#include <sys/types.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <errno.h>
+#endif
 
 /* Single definitions of the globals declared extern in phi_data.h.
    (C++ stage 0: the C build relied on -fcommon merging the
@@ -261,12 +272,9 @@ FILE  *efopen(char *fnm, char *mod)
 {
   FILE *fp;
 
+  lcnt = 0;
   CPYSTR(pfname, fnm);
   fp = fopen(fnm, mod);
-  /* 開けた時だけ「読み込み中」にする。失敗時も 0 にすると、
-     signal_trap がファイルアクセス中と誤認する (c-bugs 4-13)。 */
-  if (fp != nullptr)
-    lcnt = 0;
 #ifdef DEBUG
   if(fp!=nullptr){
     snprintf(debug_buf, sizeof(debug_buf),"efopen:  (%d)(name=%s)(mode=%s)",fileno(fp),fnm,mod);
@@ -622,17 +630,6 @@ void   exportcir(int n)
   メッセージスイッチ
 20030501 スイッチとデータを分けた
 ----------------------------------*/
-/* :A レコードを番号から引く (PHIDM NEO extension: y/s 選択用) */
-static int mesg_index(int orgn)
-{
-  int i;
-  for (i = 0; i < msgn; i++) {
-    if (msgd[i].orgn == orgn)
-      return i;
-  }
-  return -1;
-}
-
 void   load_mesg(int n)
 {
   int    i, l;
@@ -677,45 +674,6 @@ void   load_mesg(int n)
       case 3:                         /* 3 : 拡張"z" FX (PHIDM NEO extension) */
           fx_send_payload(n, msgd[i].data.mesg);
           break;
-      case 4:                         /* 4 : 拡張"y" Yes/No選択 (PHIDM NEO extension, from MRDM) */
-          if (msgd[i].data.mesg != nullptr) {
-            dmprintf(n, 0, message.data(), message.size(), msgd[i].data.mesg);
-            check_write(n, message.data());
-          }
-          check_write(n, "#list\n");
-          check_write(n, "[ 1] はい\n");
-          check_write(n, "[ 2] いいえ\n");
-          check_write(n, "#end-list\n");
-          cd[n].anmf = msgd[i].orgn;
-          cd[n].anmt = 0;
-          cd[n].st = ST_SELECT;
-          check_write(n, "#s-edit\n");
-          break;
-      case 5:                         /* 5 : 拡張"s" 選択肢 (PHIDM NEO extension, from MRDM) */
-          {
-            std::array<char, 256> wbuf;
-            int idx = i, cnt = 0;
-            check_write(n, "#list\n");
-            while (idx >= 0 && cnt < 8) {
-              cnt++;
-              if (msgd[idx].data.mesg != nullptr) {
-                dmprintf(n, 0, message.data(), message.size(), msgd[idx].data.mesg);
-                snprintf(wbuf.data(), wbuf.size(), "[%2i] %s", cnt, message.data());
-              } else {
-                snprintf(wbuf.data(), wbuf.size(), "[%2i] \n", cnt);
-              }
-              check_write(n, wbuf.data());
-              if (msgd[idx].next == 0)
-                break;
-              idx = mesg_index(msgd[idx].next);
-            }
-            check_write(n, "#end-list\n");
-          }
-          cd[n].anmf = msgd[i].orgn;
-          cd[n].anmt = 0;
-          cd[n].st = ST_SELECT;
-          check_write(n, "#s-edit\n");
-          break;
       default:
           break;
         }
@@ -725,51 +683,6 @@ void   load_mesg(int n)
     } else {
       break;
     }
-  }
-}
-
-
-/* :A 拡張 y/s の回答処理 (PHIDM NEO extension, from MRDM) */
-void   select_mesg(int n, int k)
-{
-  int i, idx, cnt;
-
-  i = mesg_index(cd[n].anmf);
-  if (i < 0) {
-    cd[n].anmf = 0;
-    cd[n].st = ST_COMMAND;
-    return;
-  }
-  if (msgd[i].type == 4) {          /* Yes/No選択 */
-    if (k == 1) {
-      cd[n].anmf = msgd[i].next;    /* Yes分岐 */
-    } else if (k == 2) {
-      cd[n].anmf = msgd[i].wait;    /* No分岐 */
-    } else {
-      return;                       /* 1/2以外は選択待ちを続ける */
-    }
-    cd[n].anmt = 0;
-    cd[n].st = ST_COMMAND;
-    load_mesg(n);
-  } else if (msgd[i].type == 5) {   /* 選択肢 */
-    idx = i;
-    for (cnt = k; cnt > 1; cnt--) {
-      if (msgd[idx].next == 0) {
-        idx = -1;
-        break;
-      }
-      idx = mesg_index(msgd[idx].next);
-      if (idx < 0)
-        break;
-    }
-    if (idx >= 0)
-      cd[n].anmf = msgd[idx].wait;  /* 選択時の分岐 */
-    /* 範囲外の番号では anmf を変えずに選択肢を再表示する */
-    cd[n].anmt = 0;
-    cd[n].st = ST_COMMAND;
-    load_mesg(n);
-  } else {
-    cd[n].st = ST_COMMAND;
   }
 }
 
@@ -848,10 +761,7 @@ int    authorize(char *password)
       continue;
     i++;
     if (!std::strcmp(gatedata[cn][1].dp, password))  /* match */
-      /* 番号なし :P の一致は 'P' を返す。-1 のままだと「:P 行が無い」
-         場合と区別が付かず、shift_gate の P フラグ行とも一致しない
-         (c-bugs 4-62)。番号付き :P は従来どおりその番号を返す。 */
-      return (gatedata[cn][2].di == -1 ? 'P' : gatedata[cn][2].di);
+      return (gatedata[cn][2].di);    /* authorize it */
   }
   if (i == 0)
     return (-1);
@@ -1180,8 +1090,7 @@ int    load_cd(int n, int fl)
       log_print(debug_buf);
 #endif
       SKIP_SPACE(p);
-      /* 行末の NUL を越えて読まないよう、先に NUL を確かめる (c-bugs 4-17) */
-      for (i = 0; i < 31 && *p != '\0' && (!fisspace(*p) || !fisspace(*(p + 1)));
+      for (i = 0; i < 31 && (!fisspace(*p) || !fisspace(*(p + 1)));
      name[i++] = *(p++));
       for (; i <= 31; name[i++] = 0);
       cd[n].name = findstr(name.data());
@@ -1293,9 +1202,7 @@ int    load_cd(int n, int fl)
   case 'C': /* コンディション復帰 */
       SKIP_SPACE(p);
       k = decimal_load(2,&p);
-      /* 番号が範囲外だと cd[n] の後続フィールドへ書いてしまう (c-bugs 4-17) */
-      if (k >= 0 && k < MAX_CN)
-        sscanf(p,"%i",&(cd[n].cn[k]));
+      sscanf(p,"%i",&(cd[n].cn[k]));
       break;
   case 'A': /* 新メールアドレス 20000906 */
       SKIP_SPACE(p);
@@ -1754,7 +1661,6 @@ int    get_cd(int n, char *data, char *ip)
       cd[n].md[i].effect = EF_NONE;
       cd[n].md[i].fn = FN_NONE;
       cd[n].md[i].is_inherence = 0;
-      cd[n].md[i].extension = nullptr;  /* load_cd と揃える (c-bugs 1-9) */
     }
     for (i = 0; i < MAX_ITEMS; i++)
       delete_item(&(cd[n].id[i]));
@@ -1901,7 +1807,7 @@ void   put_cd(int n, int m, char *p)
     ,cd[0].align, cd[0].mhp, cd[0].hp, cd[0].mmp, cd[0].mp
     ,cd[0].gp, cd[0].exp, cd[0].ix, cd[0].iy, cd[0].d
     ,cd[0].last, (cd[0].formatA != nullptr ? cd[0].formatA : ""));
-  for (j = 23; j < 255 && buf[j] != '\n'; j++)  /* 改行が無い行で buf の外を読まない (c-bugs 4-18) */
+  for (j = 23; buf[j] != '\n'; j++)
     sum += buf[j];
   check_write(m, buf.data());
   for (i = 0; i < MAX_MAGICS; i++) {
@@ -1910,7 +1816,7 @@ void   put_cd(int n, int m, char *p)
     snprintf(buf.data(), buf.size(),"#chr-D %-15s M%02i:", cd[0].uid, i);
     save_spell(&(cd[0].md[i]), buf.data() + 27,buf.size()-27);
     /* 転送されるキャラクタには inherent な magic は持ってないはず */
-    for (j = 23; j < 255 && buf[j] != '\n'; j++)  /* 改行が無い行で buf の外を読まない (c-bugs 4-18) */
+    for (j = 23; buf[j] != '\n'; j++)
       sum += buf[j];
     check_write(m, buf.data());
   }
@@ -1919,7 +1825,7 @@ void   put_cd(int n, int m, char *p)
       continue;
     snprintf(buf.data(), buf.size(),"#chr-D %-15s I%02i:", cd[0].uid, i);
     save_item(&(cd[0].id[i]), buf.data() + 27, buf.size()-27);
-    for (j = 23; j < 255 && buf[j] != '\n'; j++)  /* 改行が無い行で buf の外を読まない (c-bugs 4-18) */
+    for (j = 23; buf[j] != '\n'; j++)
       sum += buf[j];
     check_write(m, buf.data());
   }
@@ -2016,7 +1922,7 @@ int    load_sav(int n)
       SKIP_SPACE(p);
       for(i=0;i<SFLAG_MAX;i++) {
         if (*(p++) == '1') {
-            cd[n].pflag |= (1UL << (16+i));  /* int のままでは i=15 で符号拡張し上位ビットまで立つ (c-bugs 3-1) */
+            cd[n].pflag |= (1 << (16+i));
         }
       }
       break;
@@ -2024,14 +1930,7 @@ int    load_sav(int n)
     SKIP_SPACE(p);
     i = hexadecimal_load_arbitrarily(&p);
     if (i >= 0 && i < SVAR_MAX) {
-        /* 保存側は %i で負値も書くが decimal_load_arbitrarily は
-           符号を読めず -1 になるため、符号をここで処理する (c-bugs 4-12) */
-        int sgn = 1, v;
-        SKIP_SPACE(p);
-        if (*p == '-') { sgn = -1; p++; }
-        else if (*p == '+') { p++; }
-        v = decimal_load_arbitrarily(&p);
-        cd[n].svar[i] = (v < 0 ? v : sgn * v);
+        cd[n].svar[i] = decimal_load_arbitrarily(&p);
     }
     break;
   default:
@@ -2148,7 +2047,7 @@ int    save_sav(int n)
         CPYSTR(buf, ":F ");
         p = buf + 3;
         for(i=0;i<SFLAG_MAX;i++) {
-            *(p++) = (cd[n].pflag & (1UL << (16+i))) ? '1' : '0';  /* c-bugs 3-1 */
+            *(p++) = (cd[n].pflag & (1 << (16+i))) ? '1' : '0';
         }
         *p++ = '\n';
         *p++ = '\0';
@@ -2375,7 +2274,7 @@ int    have_authority(int n,int authority,int x,int y)
            fwd |= MS_DELETE | MS_UNLOCK | MS_RESOURCE;
     }
 
-    if ((authority & MS_RESOURCE) && !(fwd & MS_RESOURCE))  /* & だと常に 0 (c-bugs 1-2) */
+    if ((authority & MS_RESOURCE) & !(fwd & MS_RESOURCE))
         dmcheck_write(n,DMM_NORSCAUTHORITY);
 
     return((authority & fwd) == authority);
@@ -2395,13 +2294,10 @@ void   load_ed_o()
   long   i, j;
   int    en;
   CHRSData sbuf[100];   /* データバッファ */
-  /* 欄不足の行では load_* が全フィールドを書かない。未初期化のまま
-     写すとゴミ (ポインタ含む) が NPC テンプレートへ入るため、ゼロで
-     初期化しておく (c-bugs 4-16)。 */
-  ItemData id = {};
-  MagicData md = {};
-  TalkData td = {};
-  AppData ad = {};
+  ItemData id;
+  MagicData md;
+  TalkData td;
+  AppData ad;
 
   if ((fp = efopen("phi.ed", "rb")) == nullptr) {
     fprintf(stderr, " Can not find enemy data file [phi.ed]. ");
@@ -2493,12 +2389,8 @@ void   load_ed_o()
     f = 0;
   continue;
       } else if (*buf.data() == '>') {
-  /* f == -1 ('<select' が無い) の時は書かない。sbuf[i + 1] への
-     書き込みになってしまう (c-bugs 4-55)。 */
-  if (f >= 0) {
-    sbuf[i - f].sf = f;
-    f = -1;
-  }
+  sbuf[i - f].sf = f;
+  f = -1;
   continue;
   /* <select ...> があると、最初の所持データの sf に */
   /* 選択対象の個数が入る。*/
@@ -2629,10 +2521,6 @@ void   load_ed_o()
   continue;
       }
 
-      /* sbuf は 100 要素で、末尾に番兵を 1 つ書く。99 個を越える
-         所持データは格納しない (c-bugs 4-55)。 */
-      if (i >= 99)
-  continue;
       p = buf.data() + 1;
       switch (*(p++)) {
       case 'M':   /* 魔法データ読み取り */
@@ -3132,7 +3020,7 @@ int    savef_id()
     snprintf(buf2.data(),buf2.size(),"%d %s",(*ip)->gp, cirunit);
     snprintf(buf.data(),buf.size(),
       ":G %03i %03i %-31s %04x %02i %c %02i %02i %02i %02i\n",
-      x, y, buf2.data(), (*ip)->id.type, (*ip)->id.wp, kFnc[((*ip)->id.fn >= 0 && (*ip)->id.fn < FN_MAX) ? (*ip)->id.fn : 0],  /* fn 範囲外は kFnc の外 (c-bugs 4-31) */
+      x, y, buf2.data(), (*ip)->id.type, (*ip)->id.wp, kFnc[(*ip)->id.fn],
       (*ip)->id.op[0], (*ip)->id.op[1], (*ip)->id.op[2], (*ip)->id.op[3]);
     fputs(buf.data(), fp);
   } else {
@@ -3536,8 +3424,8 @@ void   load_td_gate()
   for (;;) {      /* データ数調査 */
     if (efgets(buf.data(), 255, fp) == nullptr)
       break;
-    /* 最終行 (改行なし) も数える。読む段と食い違うと配列の外へ
-       書く (c-bugs 4-15)。 */
+    if (feof(fp))
+      break;
     if (buf[0] != ':')
       continue;
     switch (buf[1]) {
@@ -3686,8 +3574,8 @@ void   load_td_swt()
   ATOM   abf[ATOMBUF_SIZE];
   int    i, j, lpt, l, rsdn, rmdn, rndn;
   char  *p, *p2;
-  ItemData id = {};  /* 4-16 と同じくゼロ初期化 */
-  MagicData md = {};
+  ItemData id;
+  MagicData md;
 
   rsdn = swtn = rmdn = msgn = rndn = menun = 0;
   if ((fp = efopen("phi.swt", "r")) == nullptr) {
@@ -3697,7 +3585,8 @@ void   load_td_swt()
   for (;;) {      /* データ数調査 */
     if (efgets(buf.data(), 255, fp) == nullptr)
       break;
-    /* 最終行 (改行なし) も数える (c-bugs 4-15) */
+    if (feof(fp))
+      break;
     if (buf[0] != ':')
       continue;
     switch (buf[1]) {
@@ -3819,7 +3708,7 @@ void   load_td_swt()
       msgd[rmdn].orgn = decimal_load(4, &p); /* add for used boid number bug 20041117 */
       msgd[rmdn].next = decimal_load(4, &p);
       msgd[rmdn].wait = decimal_load(4, &p);
-      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z') && (*p != 'y') && (*p != 's')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */ /* y/s: 選択拡張 (PHIDM NEO extension, from MRDM) */
+      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */
   p++;
       if (*p == '\"') {
   p++;
@@ -3859,44 +3748,6 @@ void   load_td_swt()
                      || buf2[l - 1] == ' ' || buf2[l - 1] == '\t'))
       buf2[--l] = '\0';
     msgd[rmdn].data.mesg = findstr(buf2);
-  }
-  else if (*p == 'y') {                         /* :A拡張 Yes/No選択 (PHIDM NEO extension, from MRDM) */
-    p++;
-    msgd[rmdn].type = 4;                     /* 拡張フラグ4: next=Yes分岐, wait=No分岐 */
-    SKIP_SPACE(p);
-    if (*p == '\"') {
-  p++;
-  CPYSTR(buf2, p);
-  l = std::strlen(buf2);
-  for (; l > 0; l--) {
-    if (buf2[l] == '\"')
-      break;
-  }
-  buf2[l++] = '\n';
-  buf2[l] = '\0';
-  msgd[rmdn].data.mesg = findstr(buf2);
-    } else {
-  msgd[rmdn].data.mesg = nullptr;
-    }
-  }
-  else if (*p == 's') {                         /* :A拡張 選択肢 (PHIDM NEO extension, from MRDM) */
-    p++;
-    msgd[rmdn].type = 5;                     /* 拡張フラグ5: next=次の選択肢行, wait=選択時の分岐 */
-    SKIP_SPACE(p);
-    if (*p == '\"') {
-  p++;
-  CPYSTR(buf2, p);
-  l = std::strlen(buf2);
-  for (; l > 0; l--) {
-    if (buf2[l] == '\"')
-      break;
-  }
-  buf2[l++] = '\n';
-  buf2[l] = '\0';
-  msgd[rmdn].data.mesg = findstr(buf2);
-    } else {
-  msgd[rmdn].data.mesg = nullptr;
-    }
   }
   else {
   /* ここに他の拡張の認識を記述可能 */
@@ -3955,10 +3806,6 @@ void   load_td_swt()
 		SKIP_SPACE(p);
         abf[lpt++].dc = *p++; /* 条件式 */
         abf[lpt++].di = decimal_load(4, &p);     /* チェック値 */
-        /* PHIDM NEO extension: ステータス条件 2/3 は直後に変動量下限
-           (4桁) が続く。0/1 の従来レコードは従来どおり読み込める。 */
-        if (abf[lpt - 3].di >= 2)
-          abf[lpt++].di = decimal_load(4, &p);   /* 変動量下限 */
       }
       /* ↑ADD */
   break;
@@ -4024,9 +3871,7 @@ void   load_td_swt()
     p++;
     i = lpt++;
     abf[i].di = 0;
-    /* 閉じる '"' が無い行では行末で止める。flagno_load は行末で p を
-       進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
-    while (*p != '\"' && *p != '\0' && *p != '\n') {
+    while (*p != '\"') {
       j = flagno_load(&p);
       if (j < 0 || j >= GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX)
         continue;
@@ -4117,20 +3962,6 @@ void   load_td_swt()
       case 31: /*       off */
         loadstr(buf2,&p,' ',15);
         abf[lpt++].dp = findstr(buf2);
-  break;
-      case 91: /* 実時間 (PHIDM NEO extension, from MRDM) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 月 (99=任意) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 日 (99=任意) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 時 (99=任意) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 分 (99=任意) */
-  break;
-      case 80: /* 職業・性別 (PHIDM NEO extension) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 00=性別 01=職業 */
-  abf[lpt++].di = decimal_load(2, &p);  /* 値 (0=未設定) */
-  break;
-      case 92: /* ペット (PHIDM NEO extension) */
-  abf[lpt++].di = decimal_load(2, &p);  /* タイプ (0=任意 1妖精 2猫 3犬 4鳥) */
-  abf[lpt++].di = decimal_load(2, &p);  /* 状態 (0=任意 1行動可 2休止中) */
   break;
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
       case 21: /* 指定NPC殺害時 */
@@ -4343,17 +4174,13 @@ void   load_td_swt()
       case 20:      /* 確率変化 */
   abf[lpt++].di = decimal_load(2, &p);
       case 10:      /* 汎用フラグを変化 */
-      case 81:      /* 汎用フラグを変化 (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-      case 82:      /* 汎用フラグを変化 (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
   abf[lpt++].di = decimal_load(1, &p);
   SKIP_SPACE(p);
   if (*p == '\"') {
     p++;
     i = lpt++;
     abf[i].di = 0;
-    /* 閉じる '"' が無い行では行末で止める。flagno_load は行末で p を
-       進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
-    while (*p != '\"' && *p != '\0' && *p != '\n') {
+    while (*p != '\"') {
       j = flagno_load(&p);
       if (j < 0 || j >= GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX)
         continue;
@@ -4474,25 +4301,11 @@ void   load_td_swt()
         }
       }
   break;
-      case 34: /* NPC効果 (PHIDM NEO extension, from MRDM npcaction) */
-        abf[lpt++].di = decimal_load(2, &p);  /* 効果番号 */
-        abf[lpt++].di = decimal_load(4, &p);  /* 威力/パラメータ */
-  break;
-      case 80: /* 職業・性別を設定 (PHIDM NEO extension) */
-        abf[lpt++].di = decimal_load(2, &p);  /* 00=性別 01=職業 */
-        abf[lpt++].di = decimal_load(2, &p);  /* 値 (0=未設定に戻す) */
-  break;
-      case 92: /* ペット (PHIDM NEO extension) */
-        abf[lpt++].di = decimal_load(2, &p);  /* 動作 (0付与 1改名 2解放 3回復) */
-        abf[lpt++].di = decimal_load(2, &p);  /* タイプ (動作0の時のみ: 1妖精 2猫 3犬 4鳥) */
-  break;
       case 25: /* add for switch show 20010621 */
         loadstr(buf2,&p,'\n',256);
         abf[lpt++].dp = findstr(buf2);
   break;
       case 50: /* calculate expression */
-      case 51: /* calculate expression (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-      case 52: /* calculate expression (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
         get_sentence(&p,&lpt,abf,'\0');
   break;
       case 33: /* コマンド実行 */
@@ -4530,10 +4343,6 @@ void   load_td_swt()
     }
     rsdn++;
   }
-  /* 書式誤りで読み飛ばした :S 行の分だけ rsdn は swtn より少なく
-     なる。swtn を実際の格納数に合わせないと、末尾の未初期化
-     スロットを load_switch 等が辿って落ちる (c-bugs 4-14)。 */
-  swtn = rsdn;
   efclose(fp);
 
   return;
@@ -5108,7 +4917,7 @@ void   load_dd()
     case 'N':
       SKIP_SPACE(p);
       CPYSTR(land_name, p);
-      for (i = 0; i < 32 && (unsigned char) land_name[i] >= ' '; i++);  /* CP932 の上位バイトで切らない (c-bugs 1-1) */
+      for (i = 0; i < 32 && land_name[i] >= ' '; i++);
       land_name[i] = 0;
       break;
     case 'T':
@@ -5895,8 +5704,6 @@ void   load_gate(int n, int gn)
 
       while (!backup_cd(n));
       while (!save_sav(n)); /* for saved flags 20010622 */
-      qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
-      pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
       while (!save_cd(n, 1));
       cd[n].type = CT_NOEXIST;
       cd[n].st = ST_TRYRESERVE; /* ST_TRANSFER; change against abnomal process sequence 20000725 */
@@ -5908,6 +5715,59 @@ void   load_gate(int n, int gn)
     }
   }
   return;
+}
+
+/*----------------------------------
+  Gateway patch: 名乗りIPが到達不能な特殊用途アドレスか判定する
+  対象: 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 198.18.0.0/15,
+        224.0.0.0/4 (240.0.0.0/4 と 255.255.255.255 を含む)
+  対象外: RFC1918 (10/8, 172.16/12, 192.168/16) と 100.64.0.0/10 は
+        LAN のテスト世界が名乗れるよう従来の受理判定に委ねる
+  数値IPとして読めない名乗りは 0 (対象外) を返す
+----------------------------------*/
+static int gate_ip_is_special(const char *ip)
+{
+  unsigned int a = 0, b = 0;
+  const char *p = ip;
+  int    part;
+
+  for (part = 0; part < 4; part++) {
+    unsigned int v = 0;
+    int    digits = 0;
+    while (*p >= '0' && *p <= '9') {
+      v = v * 10 + (unsigned int)(*p - '0');
+      p++;
+      digits++;
+    }
+    if (digits == 0 || v > 255)
+      return (0);
+    if (part == 0)
+      a = v;
+    else if (part == 1)
+      b = v;
+    if (part < 3) {
+      if (*p != '.')
+        return (0);
+      p++;
+    }
+  }
+  if (a == 0 || a == 127)
+    return (1);   /* 0.0.0.0/8, 127.0.0.0/8 */
+  if (a == 169 && b == 254)
+    return (1);   /* 169.254.0.0/16 */
+  if (a == 198 && (b & 0xfe) == 18)
+    return (1);   /* 198.18.0.0/15 */
+  if (a >= 224)
+    return (1);   /* 224.0.0.0/4 */
+  if (a == 10)
+    return (2);   /* 10.0.0.0/8 private */
+  if (a == 172 && (b & 0xf0) == 16)
+    return (2);   /* 172.16.0.0/12 private */
+  if (a == 192 && b == 168)
+    return (2);   /* 192.168.0.0/16 private */
+  if (a == 100 && (b & 0xc0) == 64)
+    return (2);   /* 100.64.0.0/10 CGNAT */
+  return (0);
 }
 
 int    get_gate(char *p, int f, int n)
@@ -5941,6 +5801,15 @@ int    get_gate(char *p, int f, int n)
     loadstr(password.data(), &t, '\n', 32);
   }
   if (!f) {     /* #gate の場合 */
+    if (gate_ip_is_special(nm.data())) {
+      /* 名乗りIPが到達不能な特殊用途/私用アドレスなら受理しない (Gateway patch) */
+      snprintf(buf, sizeof(buf), "gate-deny: [%s](%s) %i %s"
+        , nm1.data(), nm.data(), i
+        , gate_ip_is_special(nm.data()) == 2
+          ? "private address" : "special-use address");
+      log_print(buf);
+      return (-2);
+    }
     if (!shift_gate(&x, &y, authorize(password.data()), nm1.data(), nm.data())) {
       /* 被ゲート指定に合わない */
       return (-2);
@@ -6696,445 +6565,6 @@ static void hall_show(int n, const char *cat)
   }
 }
 
-/*----------------------------------
-  NPC効果 (MRDM の npcaction 効果表をスイッチ動作34として実装)
-  n      : 起動したキャラクタ = 効果の対象 (聞き手)。
-           0 の時は汎用変数/汎用フラグの操作 (94-99) のみ有効。
-  sx, sy : 起動位置 (ノックバックの押し出し方向の基準)
-  f      : 効果番号 (MRDM npcaction と同じ番号)
-  l      : 威力/パラメータ (0000-9999)
- ----------------------------------*/
-static void npc_no_effect(int j)
-{
-  std::array<char, 256> buf;
-  dmprintf(j, j, buf.data(), buf.size(), DMM_MAGIC_EFFECT_NO);
-  write_companion(j, 0, buf.data(), 0);
-}
-
-/* 状態異常をひとつかける (mdp は抵抗計算済みの威力) */
-static void npc_inflict(int j, int f, int mdp)
-{
-  std::array<char, 256> buf;
-  int lv;
-  switch (f) {
-  case 11:  /* 毒 */
-    if (cd[j].at == AT_POISONPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_POISON_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_POISON(j) = lv;
-    break;
-  case 12:  /* 麻痺 */
-    if (cd[j].at == AT_PALSYPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    if (CN_PALSY(j)) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_PALSY_ALREADY);
-      write_companion(j, 0, buf.data(), 0);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_PALSY_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_PALSY(j) = lv;
-    break;
-  case 13:  /* パニック */
-    if (cd[j].at == AT_MEPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_PANIC_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_PANIC(j) = lv;
-    break;
-  case 14:  /* 混乱 */
-    if (cd[j].at == AT_MEPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    if (CN_CONFUSE(j)) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_CONFUSE_ALREADY);
-      write_companion(j, 0, buf.data(), 0);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_CONFUSE_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_CONFUSE(j) = lv;
-    break;
-  case 15:  /* バーサク */
-    if (cd[j].at == AT_MEPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    if (CN_BERSERK(j)) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_BERSERK_ALREADY);
-      write_companion(j, 0, buf.data(), 0);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_BERSERK_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_BERSERK(j) = lv;
-    break;
-  case 16:  /* 沈黙 */
-    if (cd[j].at == AT_MEPROOF || (cd[j].at == AT_IMMORTAL && frand(100) < 90)) {
-      npc_no_effect(j);
-      return;
-    }
-    if (CN_SILENCE(j)) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_SILENCE_ALREADY);
-      write_companion(j, 0, buf.data(), 0);
-      return;
-    }
-    lv = mdp / 50 + 1;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_SILENCE_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_SILENCE(j) = lv;
-    break;
-  case 18:  /* 盲目 */
-    lv = mdp / 50 + 3;
-    if (CN_BLIND(j) < 0) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_BLIND_ALREADY);
-      write_companion(j, 0, buf.data(), 0);
-      return;
-    }
-    dmprintf(j, j, buf.data(), buf.size(), DMM_BLIND_BY_ATTACK, lv);
-    write_companion(j, 0, buf.data(), 0);
-    CN_BLIND(j) = -lv;
-    break;
-  }
-}
-
-/* 能力値の増減 (MRDM 形式: 変化量は mdp/100+1) */
-static void npc_stat_up(int j, int cnn, int mdp, char *fmt)
-{
-  std::array<char, 256> buf;
-  int v = mdp / 100 + 1;
-  dmprintf(j, j, buf.data(), buf.size(), fmt, v);
-  write_companion(j, 0, buf.data(), 0);
-  if (cd[j].cn[cnn] > 0)
-    cd[j].cn[cnn] = v;
-  else
-    cd[j].cn[cnn] += v;
-}
-
-static void npc_stat_down(int j, int cnn, int mdp, char *fmt)
-{
-  std::array<char, 256> buf;
-  int v = mdp / 100 + 1;
-  dmprintf(j, j, buf.data(), buf.size(), fmt, v);
-  write_companion(j, 0, buf.data(), 0);
-  if (cd[j].cn[cnn] > 0)
-    cd[j].cn[cnn] -= v;
-  else
-    cd[j].cn[cnn] = -v;
-}
-
-void npc_action_effect(int n, int sx, int sy, int f, int l)
-{
-  std::array<char, 256> buf;
-  int j = n, mdp, mrr, k, m;
-
-  /* 汎用変数/汎用フラグの操作 (対象キャラクタを必要としない) */
-  if (f >= 94) {
-    if (l < 0)
-      return;
-    switch (f) {
-    case 94:  /* 汎用変数 = 0 */
-    case 95:  /* 汎用変数 ++ */
-    case 96:  /* 汎用変数 -- */
-      if (l >= GVAR_MAX)
-        return;
-      if (f == 94)
-        generic_variable[l] = 0;
-      else if (f == 95)
-        generic_variable[l]++;
-      else
-        generic_variable[l]--;
-      /* 変更を条件10/20の再評価へ伝える (change_flag と同じ経路) */
-      if (gfn2 < (int) (sizeof(gfbuf2) / sizeof(gfbuf2[0])))
-        gfbuf2[gfn2++] = GFLAG_MAX + PFLAG_MAX + l;
-      return;
-    case 97:  /* 汎用フラグ反転 */
-      if (l < GFLAG_MAX)
-        change_flag(n, l, FLAG_REV, 0);
-      return;
-    case 98:  /* 汎用フラグ OFF */
-      if (l < GFLAG_MAX)
-        change_flag(n, l, FLAG_OFF, 0);
-      return;
-    case 99:  /* 汎用フラグ ON */
-      if (l < GFLAG_MAX)
-        change_flag(n, l, FLAG_ON, 0);
-      return;
-    default:
-      return;
-    }
-  }
-  if (f == 19) {  /* ランダム (MRDM: 1-7を抽選し 7 は 8 として処理) */
-    f = frand(7) + 1;
-    if (f == 7)
-      f = 8;
-    npc_action_effect(n, sx, sy, f, l);
-    return;
-  }
-  if (j <= 0 || !cd[j].type)
-    return;   /* 聞き手がいない */
-  if (f == 0 || f == 5)
-    return;   /* 0: 効果なし, 5: 化ける は動作形式では未対応 */
-
-  mdp = (l * 2) / 3 + frand(l / 3) + 1;  /* 威力の基本値 */
-  if (f == 1 || f == 2) {        /* HP回復 */
-    if (cd[j].hp <= 0)
-      return;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_HEAL_HP, mdp);
-    write_companion(j, 0, buf.data(), 0);
-    (void) hp_dmg(j, mdp, 0);
-    return;
-  }
-  if (f == 3 || f == 4) {        /* MP回復 */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_HEAL_MP, mdp);
-    write_companion(j, 0, buf.data(), 0);
-    (void) mp_dmg(j, mdp, 0);
-    return;
-  }
-  if (f == 6) {                  /* Vanish */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_VANISH, mdp / 50);
-    check_write(j, buf.data());
-    CN_VANISH(j) = mdp / 50;
-    return;
-  }
-  if (f == 7) {                  /* Mirror */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_MIRROR, mdp / 50);
-    check_write(j, buf.data());
-    CN_MIRROR(j) = mdp / 50;
-    return;
-  }
-  if (CN_GASIFY(j) >= 60) {      /* ガス化した相手には届かない */
-    npc_no_effect(j);
-    return;
-  }
-  /* 治療・補助 (抵抗なし) */
-  switch (f) {
-  case 71:  /* 解毒 */
-    if (CN_POISON(j) > 0) {
-      CN_POISON(j) -= mdp / 50 + 1;
-      if (CN_POISON(j) > 0)
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_ANTIDOTE_SOFT);
-      else {
-        CN_POISON(j) = 0;
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_ANTIDOTE);
-      }
-      write_companion(j, 0, buf.data(), 0);
-    }
-    return;
-  case 72:  /* 麻痺治療 */
-    if (CN_PALSY(j) > 0) {
-      CN_PALSY(j) -= mdp / 50 + 1;
-      if (CN_PALSY(j) > 0)
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_REMOVE_SOFT);
-      else {
-        CN_PALSY(j) = 0;
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_REMOVE);
-      }
-      write_companion(j, 0, buf.data(), 0);
-    }
-    return;
-  case 73:  /* 精神異常治療 */
-    k = mdp / 50 + 1;
-    if (CN_PANIC(j) > 0 || CN_CONFUSE(j) > 0 || CN_BERSERK(j) > 0) {
-      if (k < CN_PANIC(j) || k < CN_CONFUSE(j) || k < CN_BERSERK(j)) {
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_AWAKEN_SOFT);
-        write_companion(j, 0, buf.data(), 0);
-        CN_PANIC(j) -= k;
-        if (CN_PANIC(j) < 0)
-          CN_PANIC(j) = 0;
-        CN_CONFUSE(j) -= k;
-        if (CN_CONFUSE(j) < 0)
-          CN_CONFUSE(j) = 0;
-        CN_BERSERK(j) -= k;
-        if (CN_BERSERK(j) < 0)
-          CN_BERSERK(j) = 0;
-      } else {
-        dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_AWAKEN);
-        write_companion(j, 0, buf.data(), 0);
-        CN_PANIC(j) = CN_CONFUSE(j) = CN_BERSERK(j) = 0;
-      }
-    }
-    return;
-  case 81: npc_stat_up(j, CNN_COAT, mdp, DMM_NPCA_COAT_UP); return;
-  case 82: npc_stat_up(j, CNN_SPELL, mdp, DMM_NPCA_SPELL_UP); return;
-  case 83: npc_stat_up(j, CNN_PROTECT, mdp, DMM_NPCA_PROTECT_UP); return;
-  case 84: npc_stat_up(j, CNN_SHELL, mdp, DMM_NPCA_SHELL_UP); return;
-  case 85: npc_stat_up(j, CNN_HASTE, mdp, DMM_NPCA_HASTE_UP); return;
-  }
-  /* 攻撃系: 10-26 は MRP 抵抗, 40-44 は DFP 抵抗 (MRDM 形式) */
-  if (!((f >= 10 && f <= 26) || (f >= 40 && f <= 44)))
-    return;
-  mrr = 1;
-  if (f < 40) {
-    if (cd[j].aeq != nullptr)
-      mrr = cd[j].aeq->MRP + 1;
-    if (TCN_ILLUSION(j) < 0)
-      mrr = mrr * (100 + TCN_ILLUSION(j)) / 100;
-    else if (TCN_ILLUSION(j) > 0)
-      mrr = mrr * (100 - TCN_ILLUSION(j)) / 100;
-  } else {
-    if (cd[j].aeq != nullptr)
-      mrr = cd[j].aeq->DFP + 1;
-    if (TCN_PROTECT(j) < 0)
-      mrr = mrr * (100 + TCN_PROTECT(j)) / 100;
-    else if (TCN_PROTECT(j) > 0)
-      mrr = mrr * (100 - TCN_PROTECT(j)) / 100;
-  }
-  if (mrr > 400 && frand(100) < 50)
-    mrr = 400 - frand(40);
-  if (frand(100) < mrr / 4) {
-    npc_no_effect(j);
-    return;
-  }
-  mdp = mdp * (100 - mrr) / 100;
-  switch (f) {
-  case 10:  /* MPダメージ */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_MPDMG, mdp);
-    write_companion(j, 0, buf.data(), 0);
-    (void) mp_dmg(j, -mdp, 1);
-    break;
-  case 11: case 12: case 13: case 14: case 15: case 16: case 18:
-    npc_inflict(j, f, mdp);
-    break;
-  case 17:  /* ドレイン (レベルを奪う。動作形式では受け手はいない) */
-    if (cd[j].at == AT_DRAINPROOF) {
-      npc_no_effect(j);
-      break;
-    }
-    k = frand(4);
-    mdp = mdp / 100 + 1;
-    if (cd[j].lv[k] < 1000)
-      mdp = (mdp * cd[j].lv[k]) / 1000 + 1;
-    if (mdp > cd[j].lv[k])
-      mdp = cd[j].lv[k];
-    cd[j].lv[k] -= mdp;
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_DRAIN, mdp);
-    write_companion(j, 0, buf.data(), 0);
-    break;
-  case 20:  /* バッド (全状態異常) */
-    npc_inflict(j, 11, mdp);
-    npc_inflict(j, 12, mdp);
-    npc_inflict(j, 13, mdp);
-    npc_inflict(j, 14, mdp);
-    npc_inflict(j, 15, mdp);
-    npc_inflict(j, 16, mdp);
-    npc_inflict(j, 18, mdp);
-    break;
-  case 21: npc_stat_down(j, CNN_COAT, mdp, DMM_NPCA_COAT_DOWN); break;
-  case 22: npc_stat_down(j, CNN_SPELL, mdp, DMM_NPCA_SPELL_DOWN); break;
-  case 23: npc_stat_down(j, CNN_PROTECT, mdp, DMM_NPCA_PROTECT_DOWN); break;
-  case 24: npc_stat_down(j, CNN_SHELL, mdp, DMM_NPCA_SHELL_DOWN); break;
-  case 25: npc_stat_down(j, CNN_HASTE, mdp, DMM_NPCA_HASTE_DOWN); break;
-  case 26:  /* MP分割 */
-  case 44:  /* HP分割 */
-    m = mdp / 16 + 1;
-    m = 25 + frand(25) + 100 / m;
-    if ((f == 44 ? cd[j].mhp : cd[j].mmp) == 0 || m <= 1) {
-      npc_no_effect(j);
-      break;
-    }
-    if (f == 44)
-      dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_DIVIDEHP, m);
-    else
-      dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_DIVIDEMP, m);
-    write_companion(j, 0, buf.data(), 0);
-    if (f == 44) {
-      cd[j].hp = cd[j].hp * m / 100 + 1;
-      if (cd[j].hp > cd[j].mhp)
-        cd[j].hp = cd[j].mhp;
-    } else {
-      cd[j].mp = cd[j].mp * m / 100 + 1;
-      if (cd[j].mp > cd[j].mmp)
-        cd[j].mp = cd[j].mmp;
-    }
-    break;
-  case 40:  /* HPダメージ */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_HPDMG, mdp);
-    write_companion(j, 0, buf.data(), 0);
-    (void) hp_dmg(j, -mdp, 1);
-    break;
-  case 41:  /* ノックバック */
-    dmprintf(j, j, buf.data(), buf.size(), DMM_KNOCK_BACK);
-    write_companion(j, 0, buf.data(), 0);
-    move_chr(j, cd[j].x, cd[j].y,
-             cd[j].x + fsign(cd[j].x - sx), cd[j].y + fsign(cd[j].y - sy), 0);
-    break;
-  case 42:  /* 武器を叩き落す */
-    k = -1;
-    if (cd[j].type == CT_NORMAL && cd[j].weq != nullptr
-        && (cd[j].weq->type & 0xf0) != WT_FIST
-        && (cd[j].weq->type & 0xf00) != MT_NOBREAK) {
-      for (k = 0; k < MAX_ITEMS; k++)
-        if (&(cd[j].id[k]) == cd[j].weq)
-          break;
-      if (k >= MAX_ITEMS)
-        k = -1;
-    }
-    if (k >= 0) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_FUMBLE, cd[j].weq->name);
-      write_companion(j, 0, buf.data(), 0);
-      save_id(j, k, 1);
-      item_gc(j);
-      set_fn(j);
-    } else {
-      npc_no_effect(j);
-    }
-    break;
-  case 43:  /* 所持品劣化 */
-    m = MAX_ITEMS;
-    for (k = 0; k < MAX_ITEMS; k++) {
-      if (cd[j].id[k].type != DT_NONE
-          && (cd[j].id[k].type & 0xf00) != MT_NOBREAK) {
-        if (m == MAX_ITEMS)
-          m = k;
-        else if (PER_DICE < 50)
-          m = k;
-        else
-          break;
-      }
-    }
-    if (m < MAX_ITEMS)
-      k = speed_degrade(&(cd[j].id[m]));
-    else
-      k = 0;
-    if (k == 0) {
-      npc_no_effect(j);
-    } else if (k == 1) {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_DEGRADE, cd[j].id[m].name);
-      write_companion(j, 0, buf.data(), 0);
-      item_gc(j);
-      set_fn(j);
-    } else {
-      dmprintf(j, j, buf.data(), buf.size(), DMM_NPCA_DEGRADE_BROKEN, cd[j].id[m].name);
-      write_companion(j, 0, buf.data(), 0);
-      item_gc(j);
-      set_fn(j);
-    }
-    break;
-  default:
-    break;
-  }
-}
-
-/* 条件25 (HP/MP 境界交差) の変動文脈 (PHIDM NEO extension)。
- * phi_calc.cpp の check_switch25() が評価直前に設定し、評価後に戻す。 */
-int sw25_change_kind = -1;
-int sw25_change_old = 0;
-int sw25_change_new = 0;
-
 int   load_switch(int n, int sx, int sy, int f)
 {
   ItemData id;
@@ -7142,7 +6572,6 @@ int   load_switch(int n, int sx, int sy, int f)
   char   wbuf[256];
   int    x, y;
   int    xx, yy;
-  int    prop, px, py;  /* 動作51/52/81/82 の伝播制御 (PHIDM NEO extension, from JET) */
   int    i, j, k, l, m, lpt, cn;
   int    cbuf[MAX_ENEMIES];
   ItemOData **ip, *ip2;
@@ -7152,7 +6581,6 @@ int   load_switch(int n, int sx, int sy, int f)
   char exp; /* ADD スイッチデータ追加 2005/12/02 Savarl.F */
 
   done = 0; m = 0;
-  prop = -1; px = sx; py = sy;
   for (cn = 0; cn < swtn; cn++) {
     if (swtd[cn] == nullptr)
       continue;
@@ -7166,10 +6594,6 @@ int   load_switch(int n, int sx, int sy, int f)
     j = i = swtd[cn][lpt++].di;
     if (j == 6 || j == 8 || j == 11 || j == 16)
       j = 1;      /* 踏んだときチェック */
-    if (j == 80)
-      j = 1;      /* 職業・性別も踏んだときチェック (PHIDM NEO extension) */
-    if (j == 92)
-      j = 1;      /* ペットも踏んだときチェック (PHIDM NEO extension) */
     if (j == 9)
       j = 4;      /* 置いたときチェック */
     if (j == 12 || j == 20)
@@ -7180,13 +6604,7 @@ int   load_switch(int n, int sx, int sy, int f)
       j = (f==1? 1:15);
 /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
 /*    if (f != j || ((x != sx || y != sy) && f != 10))	*/
-    if (f == 12) {
-      /* 動作82/52 からの起動では座標つきスイッチ (条件12) だけを対象にする
-         (PHIDM NEO extension, from JET) */
-      if (i != 12 || x != sx || y != sy)
-        continue;
-    }
-    else if (f != j || ((x != sx || y != sy) && (f != 10 && f != 91 && (f < 21 || f > 25))))
+    if (f != j || ((x != sx || y != sy) && (f != 10 && (f < 21 || f > 25))))
 /* ↑CHG */
       continue;     /* 起動条件が異なるか、座標が違う */
     switch (i) {
@@ -7196,50 +6614,6 @@ int   load_switch(int n, int sx, int sy, int f)
     case 22: /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
     case 23: /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
     case 24: /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
-      break;
-    case 91: /* 実時間 (PHIDM NEO extension, from MRDM) */
-      j = swtd[cn][lpt++].di;   /* 月 */
-      if (j != 99 && sttime->tm_mon != j - 1)
-        continue;
-      j = swtd[cn][lpt++].di;   /* 日 */
-      if (j != 99 && sttime->tm_mday != j)
-        continue;
-      j = swtd[cn][lpt++].di;   /* 時 */
-      if (j != 99 && sttime->tm_hour != j)
-        continue;
-      j = swtd[cn][lpt++].di;   /* 分 */
-      if (j != 99 && sttime->tm_min != j)
-        continue;
-      break;
-    case 80: /* 職業・性別 (PHIDM NEO extension) */
-      j = swtd[cn][lpt++].di;   /* 00=性別 01=職業 */
-      k = swtd[cn][lpt++].di;   /* 値 (0=未設定) */
-      if (!jb_enabled())
-        continue;               /* phi.jb の無い世界では無効 */
-      if (j == 0) {
-        if (jb_sex(n) != k)
-          continue;
-      } else if (j == 1) {
-        if (jb_job(n) != k)
-          continue;
-      } else {
-        continue;
-      }
-      break;
-    case 92: /* ペット (PHIDM NEO extension) */
-      j = swtd[cn][lpt++].di;   /* タイプ (0=任意) */
-      k = swtd[cn][lpt++].di;   /* 状態 (0=任意 1行動可 2休止中) */
-      m = pet_type(n);
-      if (m == 0)
-        continue;               /* ペット無しは不成立 */
-      if (j != 0 && m != j)
-        continue;
-      if (k == 1 && !pet_active(n))
-        continue;
-      if (k == 2 && pet_active(n))
-        continue;
-      if (k != 0 && k != 1 && k != 2)
-        continue;
       break;
     case 1:     /* あるレベルに達した時 */
     case 6:     /* 無言プレート */
@@ -7333,41 +6707,32 @@ int   load_switch(int n, int sx, int sy, int f)
       }
 
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
-      if (i == 25) {  /* HP/MP 境界交差チェック (PHIDM NEO extension) */
+      if (i == 25) {  /* 現在の HP/MP チェック */
         if (m == 1)
-          continue;   /* レベルゲート不成立 */
+          continue;
 
-        j   = swtd[cn][lpt++].di;   /* 0=HP 1=MP 2=HP+変動量 3=MP+変動量 */
-		exp = swtd[cn][lpt++].dc;  /* 条件式 (> または <) */
-        k   = swtd[cn][lpt++].di;   /* 境界値 */
-        {
-          int mag25 = (j >= 2) ? swtd[cn][lpt++].di : 0;  /* 変動量下限 */
-          int d25;
+        j   = swtd[cn][lpt++].di;
+		exp = swtd[cn][lpt++].dc;
+        k   = swtd[cn][lpt++].di;
+        if (exp == '>') {
+		  m = 0; /* yori ue チェック */;
+		  k++;   /* izyou deha nai */
+		} else if (exp == '<') {
+		  m = 1; /* yori sita チェック */;
+		} else {
+		  m = 0; /* yori ue チェック */;
+		}
 
-          /* 変動した種別 (HP/MP) が一致しないレコードは起動しない */
-          if (sw25_change_kind != (j & 1))
-            continue;
-          /* 境界を跨いだ時だけ起動する: < は「境界値以下に減少した
-             時」、> は「境界値以上に増加した時」で、境界値ちょうどに
-             着地した場合も交差に数える。変動前から領域内にいた場合
-             (境界値ちょうどから更に内側へ動いた場合を含む) と、
-             領域から出る変動では起動しない。 */
-          if (exp == '<') {
-            if (sw25_change_old <= k || sw25_change_new > k)
-              continue;
-          } else {  /* '>' (それ以外も原典互換で '>' 扱い) */
-            if (sw25_change_old >= k || sw25_change_new < k)
-              continue;
-          }
-          /* 変動量下限: 跨いだ一回の変動の大きさが下限未満なら
-             起動しない (下限 0 は不問で、従来レコードの動作)。 */
-          d25 = sw25_change_new - sw25_change_old;
-          if (d25 < 0)
-            d25 = -d25;
-          if (d25 < mag25)
-            continue;
+        switch (j) {
+        case 0: /* 現在HP */
+          if (cd[n].hp < k)
+            m = 1 - m;
+          break;
+        case 1: /* 現在MP */
+          if (cd[n].mp < k)
+            m = 1 - m;
+          break;
         }
-        m = 0;
       }
       /* ↑ADD */
 
@@ -7448,9 +6813,7 @@ int   load_switch(int n, int sx, int sy, int f)
       break;
     case 5:     /* お金をおいた時 */
       i = swtd[cn][lpt++].di;
-      /* 数値でない入力では j が条件番号のまま残り誤発火する (c-bugs 1-7) */
-      if (sscanf(cd[n].str, "%i", &j) != 1)
-  continue;
+      sscanf(cd[n].str, "%i", &j);
       if (j != i && i != 0)
   continue;
       cd[n].gp -= j;
@@ -7606,11 +6969,7 @@ int   load_switch(int n, int sx, int sy, int f)
       break;
     /* ↓ スイッチデータ追加 2005/11/26 Savarl.F */
     case 21: /* 指定NPC殺害時 */
-      /* target の範囲と name の NULL を確かめてから比べる (c-bugs 4-24) */
-      p = swtd[cn][lpt++].dp;
-      if (cd[n].target < 0 || cd[n].target >= MAX_NTTYS + MAX_ENEMIES
-       || cd[cd[n].target].name == nullptr || p == nullptr
-       || std::strcmp(cd[cd[n].target].name, p)) {
+      if (std::strcmp(cd[cd[n].target].name, swtd[cn][lpt++].dp)) {
         continue; /* 条件外のNPC殺害 */
       }
       break;
@@ -7630,36 +6989,30 @@ int   load_switch(int n, int sx, int sy, int f)
       wbuf[0] = (char) (swtd[cn][lpt].di >> 8);
       wbuf[1] = (char) (swtd[cn][lpt++].di & 0xff);
       wbuf[2] = '\0';
-      /* 座標が地図の外なら地形は変えない (c-bugs 4-57) */
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y) {
-        if (i == 1) {
-          map[yy][xx].tip = ((map[yy][xx].tip & (TCLEAR ^ T_ROOF)) | set_dd(wbuf));
-          map[yy][xx].height = dd_height_of(wbuf);
-        }
-        else {
-          map[yy][xx].surface = set_dd(wbuf);
-          map[yy][xx].tip |= T_SURFACE;
-        }
+      if (i == 1) {
+        map[yy][xx].tip = ((map[yy][xx].tip & (TCLEAR ^ T_ROOF)) | set_dd(wbuf));
+        map[yy][xx].height = dd_height_of(wbuf);
+      }
+      else {
+        map[yy][xx].surface = set_dd(wbuf);
+        map[yy][xx].tip |= T_SURFACE;
       }
       snprintf(wbuf, sizeof(wbuf),"#remap\n");
       write_companion(n, 0, wbuf, 0);
       break;
     case 24:
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y)
-        map[yy][xx].tip &= ~T_SURFACE;
+      map[yy][xx].tip &= ~T_SURFACE;
       snprintf(wbuf, sizeof(wbuf),"#remap\n");
       write_companion(n, 0, wbuf, 0);
       break;
     case 11:   /* 広範囲地形変化 added by Qajin 20000102 change 20001130 */
       p = swtd[cn][lpt++].dp;
       j = swtd[cn][lpt++].di;
-      /* 始点が地図の外 (負値含む) なら何もしない (c-bugs 4-57) */
-      if (xx >= 0 && yy >= 0)
-        for(; *p != '\0' && yy < MAX_Y-2 ; yy++)
-          for(i = 0; *p != '\0' && i < j && xx+i < MAX_X-2; p += 2 , i++) {
-            map[yy][xx+i].tip = ((map[yy][xx+i].tip & (TCLEAR ^ T_ROOF)) | set_dd(p));
-            map[yy][xx+i].height = dd_height_of(p);
-          }
+      for(; *p != '\0' && yy < MAX_Y-2 ; yy++)
+        for(i = 0; *p != '\0' && i < j && xx+i < MAX_X-2; p += 2 , i++) {
+          map[yy][xx+i].tip = ((map[yy][xx+i].tip & (TCLEAR ^ T_ROOF)) | set_dd(p));
+          map[yy][xx+i].height = dd_height_of(p);
+        }
       snprintf(wbuf, sizeof(wbuf),"#remap\n");
       write_companion(n, 0, wbuf, 0);
       break;
@@ -7851,7 +7204,7 @@ int   load_switch(int n, int sx, int sy, int f)
     case 7:     /* クリーチャー発生スイッチ */
       CPYSTR(wbuf, swtd[cn][lpt++].dp);
       i = std::strlen(wbuf);
-      for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+      for (j = 0; j < max_enemy; j++) {
   if (ed_o[j].apc == 2 &&
       !std::strncmp(ed_o[j].name, wbuf, i) &&
       (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) {
@@ -7861,7 +7214,7 @@ int   load_switch(int n, int sx, int sy, int f)
   }
       }
       for (j = MAX_NTTYS; j < enmax; j++) {
-  if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et] != 0) {
+  if ((cd[j].et >= 0) && cbuf[cd[j].et] != 0) {
     if (cd[j].type == CT_NOEXIST) { /* 発生 */
       if (cd[j].ec == 0) {
         cd[j].wt = fsps(80, ed_o[cd[j].et].apt, 900000);
@@ -7959,29 +7312,12 @@ int   load_switch(int n, int sx, int sy, int f)
     case 20:      /* 確率変化 */
       m = swtd[cn][lpt++].di; /* 確率 */
     case 10:      /* 汎用フラグを変化 */
-    case 81:      /* 汎用フラグを変化 (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-    case 82:      /* 汎用フラグを変化 (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
       j = swtd[cn][lpt++].di; /* どう変化させるか */
       k = swtd[cn][lpt++].di; /* 変化させるフラグの個数 */
-      {
-        int gfn2_mark = gfn2;  /* 動作81 の変更は gfbuf2 へ残さない */
-        while (--k >= 0) {
-    l = swtd[cn][lpt++].di;
-    if (i != 20 || PER_DICE < m)
-      change_flag(n, l, j, 0);
-        }
-        if (i == 81 && gfn2 > gfn2_mark)
-          gfn2 = gfn2_mark;
-      }
-      if (i == 10 || i == 20)
-        prop = 0;
-      else if (i == 81) {
-        if (prop < 0)
-          prop = 1;
-      } else if (i == 82) {
-        if (prop != 0) {
-          prop = 2; px = xx; py = yy;
-        }
+      while (--k >= 0) {
+  l = swtd[cn][lpt++].di;
+  if (i == 10 || PER_DICE < m)
+    change_flag(n, l, j, 0);
       }
       break;
 #if MAX_OBJECTS > 0
@@ -8042,58 +7378,13 @@ int   load_switch(int n, int sx, int sy, int f)
       show_file(n,swtd[cn][lpt++].dp);
       break;
     case 50: /* calc expression */
-    case 51: /* calc expression (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-    case 52: /* calc expression (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
       stpt = 0;
       log_send = n;
-      if (i == 51) {
-        int gfn2_mark = gfn2;  /* 動作51 の変更は gfbuf2 へ残さない */
-        calc_expression(n,&lpt,swtd[cn]);
-        if (gfn2 > gfn2_mark)
-          gfn2 = gfn2_mark;
-      } else {
-        calc_expression(n,&lpt,swtd[cn]);
-      }
+      calc_expression(n,&lpt,swtd[cn]);
       log_send = 0;
-      if (i == 50)
-        prop = 0;
-      else if (i == 51) {
-        if (prop < 0)
-          prop = 1;
-      } else if (i == 52) {
-        if (prop != 0) {
-          prop = 2; px = xx; py = yy;
-        }
-      }
       break;
     case 29: /* add for boot menu 20041212 */
       display_menu(n,swtd[cn][lpt++].di);
-      break;
-    case 34: /* NPC効果 (PHIDM NEO extension, from MRDM npcaction) */
-      i = swtd[cn][lpt++].di;  /* 効果番号 */
-      j = swtd[cn][lpt++].di;  /* 威力/パラメータ */
-      npc_action_effect(n, sx, sy, i, j);
-      prop = 0;  /* 汎用変数/フラグの変更は従来どおり伝播させる */
-      break;
-    case 80: /* 職業・性別を設定 (PHIDM NEO extension) */
-      i = swtd[cn][lpt++].di;  /* 00=性別 01=職業 */
-      j = swtd[cn][lpt++].di;  /* 値 (0=未設定に戻す) */
-      if (i == 0)
-        jb_set_sex(n, j);
-      else if (i == 1)
-        jb_set_job(n, j);
-      break;
-    case 92: /* ペット (PHIDM NEO extension) */
-      i = swtd[cn][lpt++].di;  /* 動作 (0付与 1改名 2解放 3回復) */
-      j = swtd[cn][lpt++].di;  /* タイプ (動作0の時のみ) */
-      if (i == 0)
-        pet_grant(n, j);
-      else if (i == 1)
-        pet_rename_start(n);
-      else if (i == 2)
-        pet_release_start(n);
-      else if (i == 3)
-        pet_restore(n);
       break;
    case 33:  /* コマンド実行 */
       input_analyze(n,swtd[cn][lpt++].dp);
@@ -8107,14 +7398,7 @@ int   load_switch(int n, int sx, int sy, int f)
     }
     gfn = gfn2;
     gfn2 = 0;     /* gfbuf2 をクリア */
-    if (prop == 1) {
-      /* 動作81/51 のみが変更した場合は、どのスイッチも起動しない
-         (PHIDM NEO extension, from JET) */
-    } else if (prop == 2) {
-      load_switch(n, px, py, 12);  /* 動作82/52: 座標つきスイッチだけ起動 */
-    } else {
-      load_switch(n, sx, sy, 10);
-    }
+    load_switch(n, sx, sy, 10);
   }
   return done;
 }
@@ -8160,9 +7444,9 @@ void   change_flag(int n, int f, int ctrl, int first)
       on = cd[n].pvar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX];
     } else if (f < GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX) {
       if (ctrl == FLAG_REV) {
-        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX] = !(cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX]);  /* 減算は PVAR_MAX (c-bugs 1-6) */
+        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-SVAR_MAX] = !(cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-SVAR_MAX]);
       } else {
-        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX] = ctrl;  /* c-bugs 1-6 */
+        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-SVAR_MAX] = ctrl;
       }
       on = cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-SVAR_MAX];
     }
@@ -8751,12 +8035,7 @@ void   get_title(char *p)
   snprintf(buf.data(), buf.size(),"phi_docs/%s", p);
   if ((fp = efopen(buf.data(), "rb")) == nullptr)
     return;
-  /* 空ファイルでは buf にファイル名が残り、それが題名になる (c-bugs 1-16) */
-  if (efgets(buf.data(), 255, fp) == nullptr) {
-    *p = 0;
-    efclose(fp);
-    return;
-  }
+  efgets(buf.data(), 255, fp);
   for (i = 0; i < 128 && buf[i] && buf[i] != '\n'; i++, p++)
     *p = buf[i];
   *p = 0;
@@ -8789,10 +8068,6 @@ void year_format(char *p, int len)
   std::array<char, 256> tstr;
   char *bufp;
 
-  /* len < 53 では len-52 が巨大な size_t に化ける (c-bugs 4-22)。
-     行が 70 バイト未満では p+27 / p+70 が行の外を読む (c-bugs 4-23)。 */
-  if (len < 53 || std::strlen(p) < 70)
-    return;
   bufp = p + 27;
   abstime = (time_t) hexadecimal_load(8, &bufp);
   sttime = (struct tm *) localtime(&abstime);
@@ -8821,18 +8096,13 @@ void   append_file(int n, char *fnm, char *mes)
 /* vs write crack */
 void   id2f(int n, char *buf)
 {
-    int i, j;
+    int i;
     char *p;
 
     p = cd[n].uid;
-    j = 0;
     for (i=0;i<16 && *p != '\0';i++) {
-        /* 終端 NUL の分を残す。uid が 16 バイト全て非 '/' だと
-           宛先 (16 バイト) の外へ NUL を書いてしまう (c-bugs 4-20)。 */
-        if (*p != '/' && j < 15) {
+        if (*p != '/')
             *buf++ = *p;
-            j++;
-        }
         p++;
     }
     *buf = '\0';
@@ -8846,7 +8116,7 @@ int    save_id(int n, int in, int f)
 
   CPYSTR(cd[n].str, "Nothing");
   if (f) {      /* アイテムをその場におく */
-    if (in >= 0 && in < MAX_ITEMS && cd[n].id[in].type != DT_NONE
+    if (in < MAX_ITEMS && cd[n].id[in].type != DT_NONE
   && (cd[n].id[in].type & MT_MASK) != MT_NOBREAK) {
       /* add for storehouse 20020823 */
       if ((map[cd[n].y][cd[n].x].tip & TMASK) == T_STORE) {
@@ -8877,12 +8147,8 @@ int    save_id(int n, int in, int f)
       if (ip == nullptr)
   return (-1);    /* そんなアイテムなし */
     }
-    /* in <= 0 ではループが回らず ip が nullptr のままになる
-       (c-bugs 4-19)。複数番号入力 "1 0" 等で到達する。 */
-    if (ip == nullptr)
-      return (-1);    /* そんなアイテムなし */
     if (is_gp(*ip)) {   /* お金を拾う */
-      cd[n].gp += jb_gp_gain(n, (*ip)->gp);  /* 商人ボーナス (PHIDM NEO extension) */
+      cd[n].gp += (*ip)->gp;
       if (cd[n].gp > 9999) {
   tax += cd[n].gp - 9999;
   cd[n].gp = 9999;
@@ -8947,7 +8213,7 @@ int save_store(int n, int in, int f, char *nm)
 
       if (efgets(buf.data(), buf.size(), rfp) == nullptr)
   break;
-      if (*buf.data() != ':' || *(buf.data()+1) != 'I')  /* ':I' 行だけを数える (c-bugs 4-1) */
+      if (*buf.data() != ':' && *(buf.data()+1) != 'I')
   continue;
         i++;
 
@@ -9061,23 +8327,17 @@ void   str_gc()
     /* add for suport formatA 20000928 */
     if (cd[i].formatA != nullptr)
       findstrdata(cd[i].formatA)->c = -1;
-    /* 配列ごとに上限が違う (id: MAX_ITEMS、md: MAX_MAGICS、td: MAX_TALKS)。
-       1 つの上限で回すと td の後半が GC から守られない (c-bugs 4-3)。 */
     for (j = 0; j < MAX_ITEMS; j++) {
       if (cd[i].id[j].type != DT_NONE) {
   findstrdata(cd[i].id[j].name)->c = -1;
         if (cd[i].id[j].extension != nullptr)
             findstrdata(cd[i].id[j].extension)->c = -1;
       }
-    }
-    for (j = 0; j < MAX_MAGICS; j++) {
       if (cd[i].md[j].spell != nullptr) {
   findstrdata(cd[i].md[j].spell)->c = -1;
         if (cd[i].md[j].extension != nullptr)
             findstrdata(cd[i].md[j].extension)->c = -1;
       }
-    }
-    for (j = 0; j < MAX_TALKS; j++) {
       if (cd[i].td[j].string != nullptr)
   findstrdata(cd[i].td[j].string)->c = -1;
     }
@@ -9274,15 +8534,11 @@ void   str_gc()
   case 20:    /* 確率フラグ */
     j += 1;
   case 10:    /* フラグ */
-  case 81:    /* フラグ (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-  case 82:    /* フラグ (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
     j += 1;
     j += swtd[i][j].di; /* 不定長 */
     j += 1;
     break;
   case 50:    /* 演算 */
-  case 51:    /* 演算 (スイッチを起動しない) (PHIDM NEO extension, from JET) */
-  case 52:    /* 演算 (座標つきスイッチだけ起動) (PHIDM NEO extension, from JET) */
     break;
   default:
     break;
@@ -9462,12 +8718,326 @@ void   item_destruct()
   }
 }
 
+/*----------------------------------
+  Gateway patch: dead gate sweep
+  GATE_SWEEP_INTERVAL_MIN 分おきに、phi.td の可視ゲート :G の
+  接続先へ生ソケットで TCP 接続だけを試し、到達できないゲートを
+  get_gate の削除モードで消滅させる。
+  走査対象をメモリではなく phi.td から集めるのは、起動時の
+  put_gaten が死ゲートをメモリからだけ消して td の行を残すため
+  (メモリ駆動では既存のゴミ行を消せない)。get_gate の削除は
+  td 行の書き換えとメモリ側の削除を両方行うので、td にしか
+  残っていない行も、メモリと td の両方にある行も消せる。
+  プローブはデータを一切送らない (ハンドシェイクなし) ので、
+  相手側では #gate / #g-close 処理に入らず、開閉アナウンスは
+  出ない (ログに connect / cli-err が残るだけ) 。
+  自世界でもゲート開閉処理を通らないためアナウンスは出ない。
+  接続は全件ノンブロッキングで同時に張り、select の窓を
+  GATE_PROBE_TIMEOUT_MS で打ち切る。死ゲートが 140 件規模でも
+  走査全体は バッチ数 × 窓 以内で収まる (既存の connect_server
+  系の逐次接続はタイムアウトが長くラグの原因になるため使わない) 。
+  隠しゲート :g、接続先 '-' のエントリ、転送に使用中の
+  ゲートは対象外。
+----------------------------------*/
+#ifndef GATE_SWEEP_INTERVAL_MIN
+#define GATE_SWEEP_INTERVAL_MIN 10  /* 走査周期 (分) 。min_proc が毎分呼ばれる前提 */
+#endif
+#define GATE_PROBE_TIMEOUT_MS 800   /* 1バッチあたりの select 窓 (ms) */
+#define GATE_PROBE_BATCH      192   /* 同時に張るプローブ接続の上限 */
+#define GATE_SWEEP_MAX        1024  /* 1回の走査で扱う :G 行の上限 */
+
+#if defined(__CYGWIN32__) || defined(__MINGW32__)
+/* Windows ビルドでは走査しない (Gateway 専用版は FreeBSD 向け) */
+static void gate_sweep()
+{
+}
+#else
+
+/* 転送処理が使用中のゲートか (使用中は消さない) */
+static int gate_sweep_in_use(int cn)
+{
+  int s, j;
+
+  for (s = 0; s < MAX_NTTYS; s++) {
+    if ((cd[s].st == ST_CONNECTSERVER || cd[s].st == ST_CONNECTSERVER_
+         || cd[s].st == ST_SENDCHR) && cd[s].vf2 == cn)
+      return (1);
+    if (cd[s].st == ST_TRANSFER || cd[s].st == ST_TRYRESERVE
+        || cd[s].st == ST_TRANSFAILE) {
+      j = (int) cd[s].vf;
+      if (j >= 0 && j < MAX_NTTYS && cd[j].vf2 == cn)
+        return (1);
+    }
+  }
+  return (0);
+}
+
+/* 名前とIPからメモリ上のゲート番号を引く。無ければ -1 */
+static int gate_sweep_find(const char *name, const char *ip)
+{
+  int cn;
+
+  for (cn = 0; cn < gatemax; cn++) {
+    if (gatedata[cn] == nullptr)
+      continue;
+    if (gatedata[cn][0].di != 'G')
+      continue;
+    if (std::strcmp(name, gatedata[cn][5].dp))
+      continue;
+    if (!std::strncmp(ip, gatedata[cn][6].dp, std::strlen(ip)))
+      return (cn);
+  }
+  return (-1);
+}
+
+struct GateProbe {
+  int  fd;
+  int  state;      /* 0:未判定 1:到達可 -1:到達不能 2:判定不能(消さない) */
+  int  port;
+  char name[32];
+  char ip[32];
+  char line[256];  /* phi.td の :G 行そのもの (削除時に get_gate へ渡す) */
+};
+
+static void gate_sweep()
+{
+  GateProbe *pr;
+  std::array<char, 256> buf;
+  struct timeval tv0, tv1;
+  FILE  *fp;
+  int    k, np, base, checked, alive, deleted, slot, s;
+  long   elapsed;
+
+  pr = (GateProbe *) malloc(sizeof(GateProbe) * GATE_SWEEP_MAX);
+  if (pr == nullptr)
+    return;
+  gettimeofday(&tv0, nullptr);
+
+  /* 走査対象を phi.td の :G 行から集める (put_gate と同じ読み方) */
+  np = 0;
+  if ((fp = efopen("phi.td", "rb")) != nullptr) {
+    while (np < GATE_SWEEP_MAX) {
+      char  *p;
+      std::array<char, 32> nm1, nm;
+      int    port, dup;
+
+      if (efgets(buf.data(), 255, fp) == nullptr)
+        break;
+      if (buf[0] != ':' || buf[1] != 'G')
+        continue;
+      p = buf.data() + 2;
+      decimal_load(3, &p);
+      decimal_load(3, &p);
+      decimal_load(3, &p);
+      decimal_load(3, &p);
+      SKIP_SPACE(p);
+      loadstr(nm1.data(), &p, DSPACE, 32);   /* land name */
+      SKIP_SPACE(p);
+      if (*p == '-')                   /* 接続先の無いエントリは判定しない */
+        continue;
+      loadstr(nm.data(), &p, ' ', 32);       /* ip */
+      SKIP_SPACE(p);
+      port = std::atoi(p);
+      if (port <= 0)
+        port = SERV_TCP_PORT;
+      if (inet_addr(nm.data()) == (in_addr_t) INADDR_NONE)
+        continue;                      /* 数値IPでないものは判定しない */
+      dup = 0;
+      for (k = 0; k < np; k++) {
+        if (!std::strcmp(pr[k].name, nm1.data())
+            && !std::strcmp(pr[k].ip, nm.data())) {
+          dup = 1;                     /* 同名+同IPは1回だけ調べる */
+          break;                       /* (削除時に td 側の一致行は全部消える) */
+        }
+      }
+      if (dup)
+        continue;
+      s = gate_sweep_find(nm1.data(), nm.data());
+      if (s >= 0 && gate_sweep_in_use(s))
+        continue;                      /* 転送に使用中は消さない */
+      pr[np].fd = -1;
+      pr[np].state = 0;
+      pr[np].port = port;
+      CPYSTR(pr[np].name, nm1.data());
+      CPYSTR(pr[np].ip, nm.data());
+      CPYSTR(pr[np].line, buf.data());
+      np++;
+    }
+    efclose(fp);
+  }
+  checked = np;
+
+  /* バッチ単位の並行プローブ: 全件同時に接続を張り、1回の select 窓で判定する */
+  for (base = 0; base < np; base += GATE_PROBE_BATCH) {
+    int nb = np - base;
+    int pending = 0;
+    int timed_out = 0;
+    struct timeval start, now;
+    if (nb > GATE_PROBE_BATCH)
+      nb = GATE_PROBE_BATCH;
+    for (k = 0; k < nb; k++) {
+      GateProbe &g = pr[base + k];
+      struct sockaddr_in saddr{};
+      int    fd, rc;
+
+      fd = socket(AF_INET, SOCK_STREAM, 0);
+      if (fd < 0 || fd >= FD_SETSIZE) {
+        if (fd >= 0)
+          close(fd);
+        g.state = 2;                 /* ソケットが取れない場合は判定不能 */
+        continue;
+      }
+      fcntl(fd, F_SETFL, O_NONBLOCK);
+      saddr.sin_family = AF_INET;
+      saddr.sin_addr.s_addr = inet_addr(g.ip);
+      saddr.sin_port = htons((unsigned short) g.port);
+      rc = connect(fd, (struct sockaddr *) &saddr, sizeof(saddr));
+      if (rc == 0) {
+        g.state = 1;
+        close(fd);
+      } else if (errno == EINPROGRESS) {
+        g.fd = fd;
+        pending++;
+      } else {
+        g.state = -1;                /* その場でエラー (拒否・経路なし等) */
+        close(fd);
+      }
+    }
+    gettimeofday(&start, nullptr);
+    while (pending > 0) {
+      fd_set wfds;
+      struct timeval tv;
+      long   remain;
+      int    maxfd = 0, rc;
+
+      gettimeofday(&now, nullptr);
+      remain = GATE_PROBE_TIMEOUT_MS
+        - ((now.tv_sec - start.tv_sec) * 1000
+           + (now.tv_usec - start.tv_usec) / 1000);
+      if (remain <= 0) {
+        timed_out = 1;
+        break;
+      }
+      FD_ZERO(&wfds);
+      for (k = 0; k < nb; k++) {
+        if (pr[base + k].fd >= 0) {
+          FD_SET(pr[base + k].fd, &wfds);
+          if (pr[base + k].fd > maxfd)
+            maxfd = pr[base + k].fd;
+        }
+      }
+      tv.tv_sec = remain / 1000;
+      tv.tv_usec = (remain % 1000) * 1000;
+      rc = select(maxfd + 1, nullptr, &wfds, nullptr, &tv);
+      if (rc == 0) {
+        timed_out = 1;
+        break;
+      }
+      if (rc < 0) {
+        if (errno == EINTR)
+          continue;
+        break;                       /* select 異常時は残りを判定不能にする */
+      }
+      for (k = 0; k < nb; k++) {
+        GateProbe &g = pr[base + k];
+        int    err = 0;
+        socklen_t len = sizeof(err);
+        if (g.fd < 0 || !FD_ISSET(g.fd, &wfds))
+          continue;
+        getsockopt(g.fd, SOL_SOCKET, SO_ERROR, &err, &len);
+        g.state = (err == 0) ? 1 : -1;
+        close(g.fd);
+        g.fd = -1;
+        pending--;
+      }
+    }
+    for (k = 0; k < nb; k++) {
+      GateProbe &g = pr[base + k];
+      if (g.fd >= 0) {
+        /* 窓の時間切れは到達不能、select 異常時は判定不能 */
+        g.state = timed_out ? -1 : 2;
+        close(g.fd);
+        g.fd = -1;
+      }
+    }
+  }
+
+  /* 到達不能なゲートを既存の削除経路 (get_gate 削除モード) で消す */
+  alive = 0;
+  deleted = 0;
+  slot = -1;
+  for (s = 1; s < MAX_NTTYS; s++) {
+    if (cd[s].type == CT_NOEXIST && cd[s].fd < 0) {
+      slot = s;                      /* get_gate が cd[n].str を使うため空き枠を借りる */
+      break;
+    }
+  }
+  for (k = 0; k < np; k++) {
+    GateProbe &g = pr[k];
+    char   saved[256];
+
+    if (g.state == 1) {
+      alive++;
+      continue;
+    }
+    if (g.state != -1)
+      continue;
+    if (slot < 0)
+      continue;
+    CPYSTR(saved, cd[slot].str);
+    CPYSTR(cd[slot].str, g.ip);
+    if (get_gate(g.line + 2, 1, slot) == 0) {  /* td とメモリの両方から消す */
+      deleted++;
+      snprintf(buf.data(), buf.size(), "gate-sweep: [%s](%s) %i deleted",
+        g.name, g.ip, g.port);
+      log_print(buf.data());
+    }
+    CPYSTR(cd[slot].str, saved);
+  }
+  if (slot < 0 && deleted == 0) {
+    for (k = 0; k < np; k++) {
+      if (pr[k].state == -1) {
+        log_print("gate-sweep: no free slot, deletion skipped");
+        break;
+      }
+    }
+  }
+
+  gettimeofday(&tv1, nullptr);
+  elapsed = (tv1.tv_sec - tv0.tv_sec) * 1000
+    + (tv1.tv_usec - tv0.tv_usec) / 1000;
+  if (checked > 0) {
+    snprintf(buf.data(), buf.size(),
+      "gate-sweep: checked %i alive %i deleted %i (%li ms)",
+      checked, alive, deleted, elapsed);
+    log_print(buf.data());
+  }
+  if (deleted > 0) {
+    clear_gate_and_switch_on_map();
+    remap_gate_and_switch();
+  }
+  free(pr);
+}
+#endif /* __CYGWIN32__ || __MINGW32__ */
+
+
+
 void   min_proc()
 {
-  ItemData id = {};  /* Seeds / Nuts で設定しないフィールドがゴミにならないよう (c-bugs 4-30) */
+  ItemData id;
   int    x, y, dx, dy;
 
   remap_gate_and_switch();
+
+  /* Gateway patch: 一定周期で dead gate を走査して消す。
+     起動後の初回 min_proc でも1回走査し、既存の死ゲートを一掃する */
+  {
+    static int gate_sweep_wait = GATE_SWEEP_INTERVAL_MIN - 1;
+    if (++gate_sweep_wait >= GATE_SWEEP_INTERVAL_MIN) {
+      gate_sweep_wait = 0;
+      gate_sweep();
+    }
+  }
 
   item_destruct();
   for (y = 0; y < MAX_Y; y++) {
@@ -9944,11 +9514,11 @@ void   save_item(ItemData * id, char *p, int len)
   }
   if (id->extension == nullptr)
     snprintf(p, len-1," %-31s %04x %02i %c %02i %02i %02i %02i\n"
-    ,id->name, id->type, id->wp, kFnc[(id->fn >= 0 && id->fn < FN_MAX) ? id->fn : 0]  /* c-bugs 4-31 */
+    ,id->name, id->type, id->wp, kFnc[id->fn]
     ,id->op[0], id->op[1], rsn, id->op[3]);
   else
     snprintf(p, len-1," %-31s %04x %02i %c %02i %02i %02i %02i %s\n"
-    ,id->name, id->type, id->wp, kFnc[(id->fn >= 0 && id->fn < FN_MAX) ? id->fn : 0]  /* c-bugs 4-31 */
+    ,id->name, id->type, id->wp, kFnc[id->fn]
     ,id->op[0], id->op[1], rsn, id->op[3], id->extension);
 
   return;
@@ -10078,9 +9648,9 @@ void   save_spell(MagicData * m, char *p, int len)
     rsn -= 28;
 
   if(m->is_inherence == 1)
-    snprintf(p, len-1, " %-31s %02i %c *", m->spell, rsn, kFnc[(m->fn >= 0 && m->fn < FN_MAX) ? m->fn : 0]);  /* c-bugs 4-31 */
+    snprintf(p, len-1, " %-31s %02i %c *", m->spell, rsn, kFnc[m->fn]);
   else
-    snprintf(p, len-1, " %-31s %02i %c", m->spell, rsn, kFnc[(m->fn >= 0 && m->fn < FN_MAX) ? m->fn : 0]);  /* c-bugs 4-31 */
+    snprintf(p, len-1, " %-31s %02i %c", m->spell, rsn, kFnc[m->fn]);
 
   /* add for extension 20000116 */
   if(m->extension != nullptr) {
@@ -10116,7 +9686,7 @@ void   load_talk(TalkData * t, char *p)
   SKIP_SPACE(p);
   t->type = decimal_load(2, &p);
   SKIP_SPACE(p);
-  for (i = 0; i < 63 && *p != '\n' && *p != '\0'; talk[i++] = *(p++));  /* 終端なし文字列で先を読まない (c-bugs 4-28) */
+  for (i = 0; i < 63 && *p != '\n'; talk[i++] = *(p++));
   talk[i] = '\0';
   t->string = findstr(talk.data());
   return;
@@ -10136,7 +9706,7 @@ void   load_app(AppData * t, char *p)
   SKIP_SPACE(p);
   t->type = decimal_load(2, &p);
   SKIP_SPACE(p);
-  for (i = 0; i < 63 && *p != '\n' && *p != '\0'; apname[i++] = *(p++));  /* c-bugs 4-28 */
+  for (i = 0; i < 63 && *p != '\n'; apname[i++] = *(p++));
   apname[i] = '\0';
   t->string = findstr(apname.data());
   return;
@@ -10384,20 +9954,6 @@ int var_value(int n,int i)
     else if (i < GVAR_MAX + PVAR_MAX + SVAR_MAX)
         return (cd[n].svar[i-GVAR_MAX-PVAR_MAX]);
     return (0);
-}
-
-/* add for Lua dm.set_var (PHIDM NEO extension): var_value と同じ
-   アドレッシングでスイッチ変数へ値を書き込む */
-void var_set_value(int n,int i,int v)
-{
-    if (i < 0)
-        return;
-    if (i < GVAR_MAX)
-        generic_variable[i] = v;
-    else if (i < GVAR_MAX + PVAR_MAX)
-        cd[n].pvar[i-GVAR_MAX] = v;
-    else if (i < GVAR_MAX + PVAR_MAX + SVAR_MAX)
-        cd[n].svar[i-GVAR_MAX-PVAR_MAX] = v;
 }
 
 void   loadstr(char *buf, char **p, int f, int le)
@@ -10703,7 +10259,6 @@ void clear_crt()
     free(p);
     p=q;
   }
-  first_create_data = nullptr;  /* 解放済みリストを指したままにしない (c-bugs 4-4) */
 }
 
 int    get_server_port()
@@ -10872,7 +10427,6 @@ void   free_ex()
     free(p);
     p=q;
   }
-  first_export_data = nullptr;  /* c-bugs 4-4 */
 }
 
 int    export_item_check(int n, int x, int y, char *name, char *ip, char ex)

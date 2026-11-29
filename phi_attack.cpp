@@ -23,7 +23,6 @@
 #include "phi_enemy.h"
 #include "phi_use.h"
 #include "phi_str.h"
-#include "phi_class.h" /* PHIDM NEO extension: phi.jb job/gender */
 
 #ifdef DEBUG
 char debug_buf[256];
@@ -162,8 +161,6 @@ void   attack_other(int n)
     }
   }
   
-  pet_attack_begin(n);  /* ペットのプール消費は1コマンド1回分まで (PHIDM NEO extension) */
-
   /* 4方向のブロックは座標式が違うだけで同形。槍の2セル先は、
      バリア判定が「1セル先」の tip を見る点も含め、元の形の
      まま残してある (phi_m57.cpp のオブジェ走査と同じ判断)。 */
@@ -188,7 +185,7 @@ void   attack_other(int n)
 #ifndef OLDWEAPON
     /* add for long range spear 20000518 */
     if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y+w*2 >= 0 && x+v*2 >= 0 && y+w*2 < MAX_Y && x+v*2 < MAX_X) {  /* 座標 == MAX は配列の外 (c-bugs 4-8) */
+     && y+w*2 >= 0 && x+v*2 >= 0 && y+w*2 <= MAX_Y && x+v*2 <= MAX_X) {
 	pmap = &(map[y+w*2][x+v*2]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
@@ -208,7 +205,7 @@ void   attack_other(int n)
 #ifndef OLDWEAPON
     /* add for long range spear 20000518 */
     if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y-w*2 >= 0 && x-v*2 >= 0 && y-w*2 < MAX_Y && x-v*2 < MAX_X) {  /* c-bugs 4-8 */
+     && y-w*2 >= 0 && x-v*2 >= 0 && y-w*2 <= MAX_Y && x-v*2 <= MAX_X) {
 	pmap = &(map[y-w*2][x-v*2]);
       for (i = 0; i < MAX_CHRS_INONE; i++) {
         if ((j = pmap->chr[i] - 1) < 0)
@@ -228,7 +225,7 @@ void   attack_other(int n)
 #ifndef OLDWEAPON
     /* add for long range spear 20000518 */
     if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y-v*2 >= 0 && x+w*2 >= 0 && y-v*2 < MAX_Y && x+w*2 < MAX_X) {  /* c-bugs 4-8 */
+     && y-v*2 >= 0 && x+w*2 >= 0 && y-v*2 <= MAX_Y && x+w*2 <= MAX_X) {
 	pmap = &(map[y-v*2][x+w*2]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
@@ -248,7 +245,7 @@ void   attack_other(int n)
 #ifndef OLDWEAPON
     /* add for long range spear 20000518 */
     if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y+v*2 >= 0 && x-w*2 >= 0 && y+v*2 < MAX_Y && x-w*2 < MAX_X) {  /* c-bugs 4-8 */
+     && y+v*2 >= 0 && x-w*2 >= 0 && y+v*2 <= MAX_Y && x-w*2 <= MAX_X) {
 	pmap = &(map[y+v*2][x-w*2]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
@@ -397,8 +394,6 @@ void attack_to(int as, int ds)
   cd[as].wt *= (10000.0 - skill_o) / 5000;
 #endif
 
-  if (jb_job(as) == 6)  /* 盗賊の攻撃ウェイト軽減 (PHIDM NEO extension) */
-    cd[as].wt = cd[as].wt * (100 - jb_rate(6, 0)) / 100;
   if (cd[as].wt < 5)
     cd[as].wt = 5;
   cd[as].st = ST_ATTACK;
@@ -521,20 +516,16 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
     }
   }
   hr = PER_DICE;
-  /* 武闘家のクリティカル率ボーナス (PHIDM NEO extension)。
-     閾値式は NO_SKILL 版とスキル版で異なるため、ダイス側に加算して
-     両分岐 (と OLDWEAPON) に一様に効かせる。 */
-  int jb_crit = (jb_job(as) == 3) ? jb_rate(3, 0) : 0;
   /* change for technical criticalize 20000518 */
   /* change for defence against blade critical 20010703 */
 #ifdef OLDWEAPON
-  if (hr + jb_crit >= (tp != WT_BLADE ? 99 : 95 - (cd[as].lv[LV_FIGHTER] / 150)))
+  if (hr >= (tp != WT_BLADE ? 99 : 95 - (cd[as].lv[LV_FIGHTER] / 150)))
 #else
 
 #ifdef NO_SKILL
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) )
+  if (hr >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) )
 #else
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )
+  if (hr >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )
 #endif
 
 #endif
@@ -678,8 +669,6 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
 
   if (dmg < 0)
     dmg = 0;
-  if (jb_job(as) == 1)  /* 戦士の物理ダメージボーナス (PHIDM NEO extension) */
-    dmg = dmg * (100 + jb_rate(1, 0)) / 100;
   if (wtp == IT_WEAPON && ae == AE_MENTAL) {
     /* change for sheil cheat 20000522 */
     if (cd[ds].mmp == 0 && (cd[ds].exp == 99999999 || ds >= MAX_NTTYS)) {
@@ -713,11 +702,6 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
       dmprintf(as,ds, buf.data(), buf.size(),DMM_ATTACK_HP,dmg);
       write_companion(ds, as, buf.data(), 0);
       i = hp_dmg(ds, -dmg, 1);
-      /* ペットの追加攻撃: 命中確定後 (この時点の dmg は Flv 倍率・
-         df 軽減まで適用済みの最終ダメージ) に差し込む。attack_to の
-         外に置くと外れにも追随し、deny_pk の早期 return も通らない
-         (PHIDM NEO extension) */
-      pet_assist(as, ds, dmg, friend_attack);
     }
     dmprintf(ds,as, buf.data(), buf.size(),DMM_LEFT_HP);
   }
@@ -927,29 +911,24 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
     if (PER_DICE < ((cd[as].lv[LV_FIGHTER] + skill_w) / 1000) * (1 + special / 20)/(friend_attack+1))
 #endif
     {
-      int wi;
       dmprintf(ds, as, buf.data(), buf.size(),DMM_RAPIER_DROP);
       write_companion(ds, as, buf.data(), 0);
-      /* 道具探しは別の変数で行う。i はダメージの結果 (倒したか) を
-         持っており、使い回すと直後の反撃判定が変わる (c-bugs 4-7)。 */
-      for (wi = 0; wi < MAX_ITEMS; wi++)
-  if (&(cd[ds].id[wi]) == cd[ds].weq)
+      for (i = 0; i < MAX_ITEMS; i++)
+  if (&(cd[ds].id[i]) == cd[ds].weq)
     break;
       if (degrade(cd[ds].weq)==2) {
   dmprintf(ds, as, buf.data(), buf.size(),DMM_BROKEN_WPN);
   write_companion(ds, as, buf.data(), 0);
-  /* 壊れた武器を weq が指したままにしない (c-bugs 4-7) */
-  cd[ds].weq = nullptr;
-  cd[ds].wsep = 0;
-      } else if (wi < MAX_ITEMS)
-  save_id(ds, wi, 1);
+      } else if (i < MAX_ITEMS)
+  save_id(ds, i, 1);
       item_gc(ds);
       set_fn(ds);
     }
   }
 #endif
-  /* ここの i はダメージの結果。スティンガー処理は wi を使うため、
-     tp == WT_STINGER でも i は差し替わらない (c-bugs 4-7 で修正)。 */
+  /* ここの i は本来ダメージの結果だが、直前のスティンガー処理が
+     アイテム探しの添字に i を使い回すため、tp == WT_STINGER の
+     ときは中身がそちらに差し替わっている (元のまま)。 */
   if (!i && wtp == IT_WEAPON && cd[ds].type < CT_MAGICAL
       && 10 + lv_dice(cd[ds].lv[LV_FIGHTER]) < PER_DICE + lv_dice(cd[as].lv[LV_FIGHTER])) {
     dmg = frand(cd[as].weq->ATP / 2 + 1) + (cd[as].weq->ATP / 2 + 1);
@@ -1080,7 +1059,7 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
       cd[ds].gp -= dmg;
       if (cd[ds].gp < 0)
   cd[ds].gp = 0;
-      cd[as].gp += jb_gp_gain(as, dmg);  /* 商人ボーナス (PHIDM NEO extension) */
+      cd[as].gp += dmg;
       if (cd[as].gp > 9999){
   tax+=(cd[as].gp-9999);
   cd[as].gp = 9999;
@@ -1159,9 +1138,7 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
   write_companion(ds, as, buf.data(), 0);
   }
       }
-      /* 盲目は CN_BLIND < 0 の時だけ「既に盲目」。AE_BLIND と揃え、
-         通常視界 (0) でもかかるようにする (c-bugs 1-3)。 */
-      if (CN_BLIND(ds) >= 0) {
+      if (CN_BLIND(ds) > 0) {
   CN_BLIND(ds) = ((int) (dmg / 5) + 3) * (-1);
   dmprintf(as,ds, buf.data(), buf.size(),DMM_BLIND_BY_ATTACK
     , dmg);

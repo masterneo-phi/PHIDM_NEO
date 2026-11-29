@@ -79,8 +79,6 @@ void   exportcir(int);
 void   load_mesg(int);
 void   display_menu(int,int);
 void   select_menu(int,char *);
-void   select_mesg(int,int);
-void   npc_action_effect(int,int,int,int,int);
 int    authorize(char *);
 int    shift_gate(int *, int *, int, char *, char *);
 int    ip_banned(int);
@@ -134,13 +132,6 @@ void   put_gate(int);
 void   send_down();
 int   load_switch(int, int, int, int);
 
-/* 条件25 (HP/MP 境界交差) の変動文脈 (PHIDM NEO extension)。
- * phi_calc.cpp の check_switch25() が load_switch(...,25) の直前に設定し、
- * 評価後に -1 へ戻す。phi_data.cpp の条件25評価が参照する。 */
-extern int sw25_change_kind;  /* 0=HP, 1=MP, -1=文脈なし */
-extern int sw25_change_old;   /* 変動前の実効値 */
-extern int sw25_change_new;   /* 変動後の実効値 (全クランプ適用後) */
-
 /* DM演出 (FX) 拡張 (PHIDM NEO extension, phi_data.cpp) */
 int   fx_send_payload(int, const char *);
 int   fx_send_img(int, const char *, const char *, long);
@@ -190,7 +181,6 @@ int    hexadecimal_load(int, char **);
 int    flagno_load(char **);
 int    varno_load(char **);
 int    var_value(int,int);
-void   var_set_value(int,int,int);
 void   loadstr(char *, char **, int, int);
 int    wildcmp(char *, char *);
 int    fn_load(char);

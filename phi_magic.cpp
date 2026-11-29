@@ -560,7 +560,7 @@ void spell_analyze(int n, char *spell)
     *spell = ftoupper(*spell);
     i = (int) std::strlen(spell);
     k = l = m = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy; j++) {
       if (ed_o[j].apc == 3) {
   if ((!std::strncmp(spell, ed_o[j].name, i) &&
        (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) &&
@@ -634,7 +634,7 @@ void spell_analyze(int n, char *spell)
       if (m < 1)
   m = 1;
     }
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* 発生位置 */
+    for (j = 0; j < max_enemy; j++) { /* 発生位置 */
       if (cbuf[j]) {
   ed_o[j].ix = cd[n].x;
   ed_o[j].iy = cd[n].y;
@@ -642,7 +642,7 @@ void spell_analyze(int n, char *spell)
     }
     o = k = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cbuf[cd[j].et]) {
   if (cd[j].type == CT_NOEXIST) {
     ebuf[k++] = j;  /* 存在しない */
   } else {
@@ -669,7 +669,7 @@ void spell_analyze(int n, char *spell)
       m = k;
     for (i = 0; i < m; i++) {
       j = ebuf[i];
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cbuf[cd[j].et]) {
   if (cd[j].type != CT_NOEXIST) { /* 消滅 */
     for (i = 0; i < MAX_ITEMS; i++) {
       delete_item(&(cd[j].id[i]));
@@ -692,7 +692,7 @@ void spell_analyze(int n, char *spell)
 	*spell = ftoupper(*spell);
     i = std::strlen(spell);
     k = l = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy; j++) {
       if (ed_o[j].apc == 3) {
   if (((ed_o[j].apcode == 0) && (i != 0) &&
        (!std::strncmp(spell, ed_o[j].name, i) &&
@@ -763,7 +763,7 @@ void spell_analyze(int n, char *spell)
     }
     i = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && (cbuf[cd[j].et] != 0)) {
+      if ((cd[j].et >= 0) && (cbuf[cd[j].et] != 0)) {
         /* add for controlable sammon 20000614 */
         if((i = cd[j].vf2) >= 0 && i != n && l) {
           k = (7 * cd[n].lv[LV_WIZARD] + 7 * cd[n].lv[LV_CREATER]
@@ -826,7 +826,7 @@ void spell_analyze(int n, char *spell)
       }
       return;
     } else if(!std::strncmp(spell, "Evil wind to ", 13) && (i=have_authority(n,MS_KICK,0,0))) {
-      if((i=std::atoi(spell+13))>=0 && i<MAX_NTTYS && cd[i].type){
+      if((i=std::atoi(spell+13))<MAX_NTTYS && cd[i].type){
         snprintf(buf, sizeof(buf), "kick     : %s ", cd[i].name);
         log_print(buf);
         dmcheck_write(i, DMM_KICK);
@@ -839,7 +839,7 @@ void spell_analyze(int n, char *spell)
       }
       return;
     } else if(!std::strncmp(spell, "Be Pygmalion ", 13) && (i=have_authority(n,MS_KICK,0,0))) {
-      if((i=std::atoi(spell+13))>=0 && i<MAX_NTTYS && cd[i].type){
+      if((i=std::atoi(spell+13))<MAX_NTTYS && cd[i].type){
         dmprintf(i, 0, buf, sizeof(buf),DMM_MARIONET);
         CN_PALSY(i) = 0x10000;
         CN_SILENCE(i) = 0x10000;
@@ -851,21 +851,12 @@ void spell_analyze(int n, char *spell)
       }
       return;
     } else if(!std::strncmp(spell, "Basi Rurla ", 11) && (i=have_authority(n,MS_KICK | MS_TRANS,0,0))) {
-      if((i=std::atoi(spell+11))>=0 && i<enmax && cd[i].type){
+      if((i=std::atoi(spell+11))<enmax && cd[i].type){
 		spell += 11;
 		SKIP_SPACE(spell);
 		SKIP_TO_SPACE(spell);
 		clear_chr(i);
-		/* 読めた2値が地図の範囲内の時だけ移す。範囲外だと set_chr で
-		   配列の外へ書く (c-bugs 4-58) */
-		{
-		  int nx, ny;
-		  if (sscanf(spell,"%i %i",&nx,&ny) == 2
-		      && nx >= 0 && nx < MAX_X && ny >= 0 && ny < MAX_Y) {
-		    cd[i].x = nx;
-		    cd[i].y = ny;
-		  }
-		}
+		sscanf(spell,"%i %i",&(cd[i].x),&(cd[i].y));
         set_chr(i);
         dmprintf(i, 0, buf, sizeof(buf),DMM_TRANS_OTHER);
         write_companion(n, i, buf, 0);
@@ -873,7 +864,7 @@ void spell_analyze(int n, char *spell)
       return;
 /*  Draw（マスター専用）マスターの元へプレイヤーを呼び寄せる　20050305 by NEO */
     } else if(!std::strncmp(spell, "Draw ", 5) && (i=have_authority(n,MS_KICK | MS_TRANS,0,0))) {
-      if((i=std::atoi(spell+5))>=0 && i<enmax && cd[i].type){
+      if((i=std::atoi(spell+5))<enmax && cd[i].type){
 		spell += 5;
 		SKIP_SPACE(spell);
 		SKIP_TO_SPACE(spell);
@@ -887,7 +878,7 @@ void spell_analyze(int n, char *spell)
       return;
 /*  Jump（マスター専用）プレイヤーの元へジャンプ　20050305 by NEO */
 	} else if(!std::strncmp(spell, "Jump ", 5) && (i=have_authority(n,MS_KICK | MS_TRANS,0,0))) {
-      if((i=std::atoi(spell+5))>=0 && i<enmax && cd[i].type){
+      if((i=std::atoi(spell+5))<enmax && cd[i].type){
 		spell += 5;
 		SKIP_SPACE(spell);
 		SKIP_TO_SPACE(spell);
@@ -920,7 +911,7 @@ void spell_analyze(int n, char *spell)
       for(j=0;j < BANNEDIPMAX && !(ip_ban[j].ip == nullptr || ip_ban[j].time < time(nullptr));j++);
       if (j == BANNEDIPMAX) {
         dmcheck_write(n, DMM_BAN_FULL);
-      } else if((i=std::atoi(spell+26))>=0 && i<MAX_NTTYS && cd[i].type){
+      } else if((i=std::atoi(spell+26))<MAX_NTTYS && cd[i].type){
         if (i == n) {
           dmcheck_write(n, DMM_BAN_SELF_ALART);
         } else {
@@ -988,21 +979,17 @@ void spell_analyze(int n, char *spell)
       return;
     } else if (!std::strcmp(spell, "Eye of the Yog=Sothoth") && (i=have_authority(n,MS_LOAD,0,0))) {
       fp = fopen("phied.log", "w");
-      if (fp == NULL) {
-	log_print("cannot open phied.log");
-	return;
-      }
       check_write(n, "#more\n");
       for (i = 1, j = 0; i < enmax; i++)
   if (cd[i].type) {
     j++;
     snprintf(buf, sizeof(buf), " [%+3iW,%+3iN] %-31s \n"
       ,cd[n].x - cd[i].x, cd[n].y - cd[i].y, cd[i].name);
-    fprintf(fp, "%s", buf);
+    fprintf(fp, buf);
     check_write(n, buf);
   }
       snprintf(buf, sizeof(buf), " total %3i \n", j);
-      fprintf(fp, "%s", buf);
+      fprintf(fp, buf);
       check_write(n, buf);
       check_write(n, "#end-more\n");
       fclose(fp);
@@ -1011,10 +998,6 @@ void spell_analyze(int n, char *spell)
       dmprintf(n, 0, buf, sizeof(buf),DMM_PHIED_OUT);
       check_write(n, buf);
       fp = fopen("phied.log","w");
-      if (fp == NULL) {
-	log_print("cannot open phied.log");
-	return;
-      }
       for (i = 1, j = 0; i < enmax; i++){
   if (cd[i].type) {
     j++;
@@ -1667,20 +1650,6 @@ void spell_analyze(int n, char *spell)
       dmprintf(n, 0, buf, sizeof(buf),DMM_LOADCLASS_COMP);
       check_write(n, buf);
       return;
-    } else if (!std::strcmp(spell, "Load jb") && (i=have_authority(n,MS_LOAD,0,0))) {
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADJB);
-      check_write(n, buf);
-      jb_load();
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADJB_COMP);
-      check_write(n, buf);
-      return;
-    } else if (!std::strcmp(spell, "Load pt") && (i=have_authority(n,MS_LOAD,0,0))) {
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADPT);
-      check_write(n, buf);
-      pet_pt_reload();
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADPT_COMP);
-      check_write(n, buf);
-      return;
     } else if (!std::strcmp(spell, kCthulhu) && (i=have_authority(n,MS_SHUTDOWN,0,0))) {
       signal_trap(0xff);
       return;
@@ -1883,7 +1852,7 @@ void wizard_eye_f(int n, int f)
 #endif
   /* add for comment distartion 20000927 */
   k = cmtstrcpy(nbuf.data(), nbuf.size(),cd[n].name,20);
-  nstr(sp1.data(),' ',(20-k > 18 ? 18 : 20-k));  /* sp1 は 19 バイト (c-bugs 4-34) */
+  nstr(sp1.data(),' ',20-k);
 #ifndef AREA_SUB
   l = mgstrlen(fld[ar1].name);
 #else
@@ -1920,11 +1889,11 @@ void wizard_eye_f(int n, int f)
     if (cd[i].type) {
       ar2 = (int) (unsigned int) map[cd[i].y][cd[i].x].area;
 #ifdef AREA_SUB
-      ars = (int) (unsigned int) map[cd[i].y][cd[i].x].area_sub;  /* 自分 n でなく相手 i (c-bugs 1-13) */
+      ars = (int) (unsigned int) map[cd[n].y][cd[n].x].area_sub;
 #endif
       /* add for comment distartion 20000927 */
       k = cmtstrcpy(nbuf.data(), nbuf.size(),cd[i].name,20);
-      nstr(sp1.data(),' ',(20-k > 18 ? 18 : 20-k));  /* c-bugs 4-34 */
+      nstr(sp1.data(),' ',20-k);
 #ifndef AREA_SUB
       l = mgstrlen(fld[ar2].name);
 #else
@@ -5616,19 +5585,6 @@ int    mdp_calc(int n, MagicData * m, int f, int f2, double *mdn)
 #else
   mdp = mdp * (5000 + cd[n].lv[LV_WIZARD] + skill_mg_calc(n,m)) / 5000;
 #endif
-  /* 職業ボーナス (PHIDM NEO extension)。回復魔法は僧侶/賢者、
-     攻撃魔法は魔法使い/賢者の率で増える。引数 f は単体攻撃魔法
-     (mg_attack_to) でも 0 になるため、効果種別で振り分ける。 */
-  if (m->effect == EF_HEAL || m->effect == EF_HEALS) {
-    int jbr = jb_heal_rate(n);
-    if (jbr)
-      mdp = mdp * (100 + jbr) / 100;
-  } else if ((m->effect >= EF_LINE && m->effect <= EF_MSPHERE)
-             || (m->effect >= EF_ROOF && m->effect <= EF_MAREA)) {
-    int jbr = jb_matk_rate(n);
-    if (jbr)
-      mdp = mdp * (100 + jbr) / 100;
-  }
   return (mdp);
 }
 
