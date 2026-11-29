@@ -1,8 +1,9 @@
 
 /*	Phantasmal Island ( Configuration )	1994-5(C)b-Yak-38	*/
+/*	ハブDM版: 64x64 (Gateway 版の値が前例)	*/
 
-#define	MAX_X		8
-#define	MAX_Y		8
+#define	MAX_X		64
+#define	MAX_Y		64
 
 #define C_BACKUP	16
 

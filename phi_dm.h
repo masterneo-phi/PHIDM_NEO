@@ -17,7 +17,7 @@
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.3.3 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.0 /*color=teal*/PHIDM NEO/*.*/ /*color=blue*/'World Mediation'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -1173,7 +1173,21 @@ extern int    swtn;      /* スイッチデータ数 */
 extern MSGData *msgd;    /* メッセージデータ add 20030501 */
 extern int      msgn;    /* メッセージデータ数 */
 extern struct tm *sttime;  /* 現在時刻 (phi_dm.cpp で毎分更新) */
-extern ATOM **gatedata;                /* ゲートデータ */
+extern ATOM **gatedata;
+/* Hub DM extension (special build): inert unless phi.hub defines groups */
+extern int    hub_enabled;             /* 1 when phi.hub defines both groups */
+extern char   hub_file_a[64];          /* group A archive file name */
+extern char   hub_file_b[64];          /* group B archive file name */
+extern char  *hub_gatemark;            /* parallel to gatedata: 0 / 'A' / 'B' */
+int    hub_load(void);
+int    hub_search_cd(const char *file, const char *uid, char *name_out);
+int    hub_load_cd(int n, const char *file);
+int    hub_save_cd(int n, const char *file);
+int    hub_create_initial(const char *file, const char *uid, const char *name);
+void   hub_neutralize(int n, const char *name);
+int    hub_arrive(int i);
+int    hub_departure(int n, int cn);
+int    hub_login(int n);                /* ゲートデータ */
 extern int    gatemax;                 /* ゲートデータ数 */
 extern PowerSpellData power_spell[MAX_POWER_SPELL];  /* 倍加呪文のパターン */
 extern int    is_see_burst;            /* バーストを他の PC に知らせるかどうか */

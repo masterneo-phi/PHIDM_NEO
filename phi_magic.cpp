@@ -178,6 +178,22 @@ void spell_analyze(int n, char *spell)
   ItemData id;
   MapData *pmap;
 
+  /* Hub DM master exception (2026-11-27): in hub mode a player
+     slot cannot cast at all, except the master character (exp
+     max, the only record in phi.cd) casting a world shutdown
+     spell ("Evil wind from Malaika" / the Cthulhu phrase, both
+     MS_SHUTDOWN). Every other spell stays removed for everyone,
+     the master included. Engine-level backstop, mirroring the
+     hub damage block in phi_calc.cpp.
+     2026-11-29 (revised): at the operator's request the master
+     may cast ANY spell (Load administration spells, Passwall,
+     the shutdown spells, ...). The Load branches below still
+     check have_authority(MS_LOAD) themselves. Non-master
+     characters still cannot cast at all. */
+  if (hub_enabled && n < MAX_NTTYS && cd[n].exp != 99999999) {
+    dmcheck_write(n, DMM_HUB_NO_COMMAND);
+    return;
+  }
   if (CN_REFLEX(n) & 0xffff) {
     dmcheck_write(n, DMM_MAGIC_NO_REFREX);
     return;
@@ -1665,20 +1681,6 @@ void spell_analyze(int n, char *spell)
       check_write(n, buf);
       class_load();
       dmprintf(n, 0, buf, sizeof(buf),DMM_LOADCLASS_COMP);
-      check_write(n, buf);
-      return;
-    } else if (!std::strcmp(spell, "Load jb") && (i=have_authority(n,MS_LOAD,0,0))) {
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADJB);
-      check_write(n, buf);
-      jb_load();
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADJB_COMP);
-      check_write(n, buf);
-      return;
-    } else if (!std::strcmp(spell, "Load pt") && (i=have_authority(n,MS_LOAD,0,0))) {
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADPT);
-      check_write(n, buf);
-      pet_pt_reload();
-      dmprintf(n, 0, buf, sizeof(buf),DMM_LOADPT_COMP);
       check_write(n, buf);
       return;
     } else if (!std::strcmp(spell, kCthulhu) && (i=have_authority(n,MS_SHUTDOWN,0,0))) {

@@ -3525,7 +3525,7 @@ void   load_td_gate()
   std::array<char, 256> buf;
   std::array<char, 256> buf2;
   ATOM   abf[100];
-  int    lpt, rsdn;
+  int    lpt, rsdn, gmark;
   char  *p;
 
   if ((fp = efopen("phi.td", "rb")) == nullptr) {
@@ -3555,6 +3555,10 @@ void   load_td_gate()
     log_print("Insufficient memory for switch data\n");
     exit(1);
   }
+  /* Hub DM: gate marks (:GA / :GB), parallel to gatedata */
+  hub_gatemark = (char *) malloc(sizeof(char) * (gatemax > 0 ? gatemax : 1));
+  if (hub_gatemark != nullptr)
+    std::memset(hub_gatemark, 0, sizeof(char) * (gatemax > 0 ? gatemax : 1));
 
   if ((fp = efopen("phi.td", "r")) == nullptr) {
     fprintf(stderr, " Can not find transfer data file. [phi.td] ");
@@ -3567,10 +3571,15 @@ void   load_td_gate()
     if (buf[0] != ':')
       continue;
     lpt = 0;
+    gmark = 0;
     p = buf.data() + 2;
     switch (buf[1]) {
     case 'G':
     case 'g':
+      if (buf[1] == 'G' && (buf[2] == 'A' || buf[2] == 'B') && buf[3] == ' ') {
+        gmark = buf[2];   /* Hub DM: :GA / :GB group mark */
+        p++;
+      }
       abf[lpt++].di = chartoint(buf[1]);
       abf[lpt++].di = decimal_load(3, &p);
       abf[lpt++].di = decimal_load(3, &p);
@@ -3645,6 +3654,8 @@ void   load_td_gate()
     } else {
       gatedata[rsdn] = nullptr;
     }
+    if (hub_gatemark != nullptr)
+      hub_gatemark[rsdn] = (char) gmark;
     rsdn++;
   }
   efclose(fp);
@@ -3659,6 +3670,8 @@ void   free_gatedata()
     if(gatedata[cn]!=nullptr)
       free(gatedata[cn]);
   free(gatedata);
+  free(hub_gatemark);   /* Hub DM */
+  hub_gatemark = nullptr;
 }
 
 /* add 20010206 */
@@ -3955,10 +3968,6 @@ void   load_td_swt()
 		SKIP_SPACE(p);
         abf[lpt++].dc = *p++; /* 条件式 */
         abf[lpt++].di = decimal_load(4, &p);     /* チェック値 */
-        /* PHIDM NEO extension: ステータス条件 2/3 は直後に変動量下限
-           (4桁) が続く。0/1 の従来レコードは従来どおり読み込める。 */
-        if (abf[lpt - 3].di >= 2)
-          abf[lpt++].di = decimal_load(4, &p);   /* 変動量下限 */
       }
       /* ↑ADD */
   break;
@@ -5743,6 +5752,820 @@ void   list_gate(int n)
   return;
 }
 
+/* ======================================================================
+ * Hub DM extension (special build)
+ * phi.hub にグループ定義 (:A / :B) がある世界でのみ有効になる中継機能。
+ * phi.hub が無い/不完全な世界では hub_enabled == 0 のままで、
+ * 追加コードは全て素通りし、素の PHIDM NEO として振る舞う。
+ * ハブはキャラデータを編集しない。保管庫への書き込みは
+ * 到着時の収納 (hub_save_cd) と初回作成 (hub_create_initial) だけ。
+ * ====================================================================== */
+
+/* phi.hub を読む。:A <file> / :B <file> の両方が揃ったときだけ有効化する */
+int hub_load(void)
+{
+  FILE  *fp;
+  std::array<char, 256> buf;
+  char  *p;
+  int    have_a = 0, have_b = 0;
+
+  hub_enabled = 0;
+  if ((fp = efopen("phi.hub", "r")) == nullptr)
+    return (0);
+  while (efgets(buf.data(), 255, fp) != nullptr) {
+    if (buf[0] == '.')
+      break;
+    if (buf[0] != ':' || (buf[1] != 'A' && buf[1] != 'B'))
+      continue;
+    p = buf.data() + 2;
+    SKIP_SPACE(p);
+    {
+      std::array<char, 64> nm;
+      int i;
+      loadstr(nm.data(), &p, '\n', 63);
+      for (i = (int) std::strlen(nm.data()) - 1; i >= 0 && fisspace(nm[i]); i--)
+        nm[i] = '\0';
+      if (nm[0] == '\0')
+        continue;
+      if (buf[1] == 'A') {
+        CPYSTR(hub_file_a, nm.data());
+        have_a = 1;
+      } else {
+        CPYSTR(hub_file_b, nm.data());
+        have_b = 1;
+      }
+    }
+  }
+  efclose(fp);
+  hub_enabled = (have_a && have_b) ? 1 : 0;
+  if (hub_enabled) {
+    snprintf(buf.data(), buf.size(),
+             "hub      : enabled (A=%s B=%s)", hub_file_a, hub_file_b);
+    log_print(buf.data());
+  } else {
+    log_print("hub      : phi.hub incomplete, hub disabled");
+  }
+  return (hub_enabled);
+}
+
+/* 保管庫ファイルから uid のブロックを探す (存在サーチ)。
+   見つかれば 1 を返し、name_out (32 バイト以上) に名前を入れる。
+   データとしては読み込まない。 */
+int hub_search_cd(const char *file, const char *uid, char *name_out)
+{
+  FILE  *fp;
+  std::array<char, 256> buf;
+  char  *p;
+  int    i;
+
+  if (name_out)
+    name_out[0] = '\0';
+  if ((fp = efopen((char *) file, "rb")) == nullptr)
+    return (0);
+  while (1) {
+    if (efgets(buf.data(), 255, fp) == nullptr)
+      break;
+    if (*buf.data() != ':')
+      continue;
+    for (i = 0, p = buf.data() + 1; *p && uid[i] && *p == uid[i]; i++, p++);
+    if (uid[i] || !fisspace(*p)) {
+      while (1) {
+        if (efgets(buf.data(), 255, fp) == nullptr)
+          break;
+        if (*buf.data() == '.')
+          break;
+      }
+      continue;
+    }
+    if (name_out) {
+      std::array<char, 32> nm;
+      SKIP_SPACE(p);
+      for (i = 0; i < 31 && *p != '\0' && (!fisspace(*p) || !fisspace(*(p + 1)));
+           nm[i++] = *(p++));
+      for (; i <= 31; nm[i++] = 0);
+      std::strncpy(name_out, nm.data(), 31);
+      name_out[31] = '\0';
+    }
+    efclose(fp);
+    return (1);
+  }
+  efclose(fp);
+  return (0);
+}
+
+/* 到着レコードの収納。save_cd() のファイル名パラメータ版。
+   .bak は 1 世代 (file + ".bak")。ファイルが無ければ新規作成する。 */
+int hub_save_cd(int n, const char *file)
+{
+  FILE  *rfp, *wfp;
+  /* buf は CPYSTR の宛先のため C 配列のまま */
+  char   buf[256];
+  char   bak[80];
+  char  *p;
+  int    i;
+  CHRExData *chrex;
+
+  snprintf(bak, sizeof(bak), "%s.bak", file);
+  if ((wfp = efopen(bak, "wb")) == nullptr)
+    return (0);
+  if ((rfp = efopen((char *) file, "rb")) != nullptr) {
+    while (1) {
+      if (efgets(buf, 255, rfp) == nullptr)
+        break;
+      if (*buf != ':')
+        break;
+      fputs(buf, wfp);
+      while (1) {
+        if (efgets(buf, 255, rfp) == nullptr)
+          break;
+        fputs(buf, wfp);
+        if (*buf == '.')
+          break;
+      }
+    }
+    efclose(rfp);
+  }
+  CPYSTR(buf, ".\n");
+  fputs(buf, wfp);
+  efclose(wfp);
+  if ((rfp = efopen(bak, "rb")) == nullptr)
+    return (0);
+  if ((wfp = efopen((char *) file, "wb")) == nullptr) {
+    efclose(rfp);
+    return (0);
+  }
+  while (1) {
+    if (efgets(buf, 255, rfp) == nullptr)
+      break;
+    if (*buf != ':')
+      break;
+    for (i = 0, p = buf + 1; *p && cd[n].uid[i] && *p == cd[n].uid[i]; i++, p++);
+    if (!cd[n].uid[i] && fisspace(*p)) {
+      while (1) {
+        if (efgets(buf, 255, rfp) == nullptr)
+          break;
+        if (*buf == '.')
+          break;
+      }
+      continue;
+    }
+    fputs(buf, wfp);
+    while (1) {
+      if (efgets(buf, 255, rfp) == nullptr)
+        break;
+      fputs(buf, wfp);
+      if (*buf == '.')
+        break;
+    }
+  }
+  cd[n].last = time(nullptr);
+  if ((fld[map[cd[n].y][cd[n].x].area].flag) & FF_CALL) {
+    cd[n].ix = fldt[fld[map[cd[n].y][cd[n].x].area].teleport].x;
+    cd[n].iy = fldt[fld[map[cd[n].y][cd[n].x].area].teleport].y;
+  } else {
+    cd[n].ix = cd[n].x;
+    cd[n].iy = cd[n].y;
+  }
+  snprintf(buf, sizeof(buf),":%-15s %-31s %04i %04i %04i %04i %02i %04li %04li %04li %04li %04i %08i %03i %03i %01i %08lx %s\n"
+    ,cd[n].uid, cd[n].name
+    ,cd[n].lv[LV_FIGHTER], cd[n].lv[LV_WIZARD]
+    ,cd[n].lv[LV_MERCHANT], cd[n].lv[LV_CREATER]
+    ,cd[n].align, cd[n].mhp, cd[n].hp, cd[n].mmp, cd[n].mp
+    ,cd[n].gp, cd[n].exp, cd[n].ix, cd[n].iy, cd[n].d
+    ,cd[n].last, (cd[n].formatA != nullptr ? cd[n].formatA : ""));
+  fputs(buf, wfp);
+  for (i = 0; i < MAX_MAGICS; i++) {
+    if (cd[n].md[i].effect == EF_NONE)
+      continue;
+    snprintf(buf, sizeof(buf),":M ");
+    save_spell(&(cd[n].md[i]), buf + 2, sizeof(buf) - 2);
+    fputs(buf, wfp);
+  }
+  for (i = 0; i < MAX_ITEMS; i++) {
+    if (cd[n].id[i].type == DT_NONE)
+      continue;
+    snprintf(buf, sizeof(buf),":I ");
+    save_item(&(cd[n].id[i]), buf + 2, sizeof(buf) - 2);
+    fputs(buf, wfp);
+  }
+  if (cd[n].cg != nullptr) {
+    snprintf(buf, sizeof(buf),":G %-32.32s\n", cd[n].cg);
+    fputs(buf, wfp);
+  }
+  if (cd[n].ocg != nullptr) {
+    snprintf(buf, sizeof(buf),":g %-32.32s\n", cd[n].ocg);
+    fputs(buf, wfp);
+  }
+  for (i = 0; i <= NORMAL_CN; i++) {
+    if (std::abs(cd[n].cn[i]) >= 0x10000 || (save_condition && cd[n].cn[i])) {
+      snprintf(buf, sizeof(buf),":C %02i %i\n", i, cd[n].cn[i]);
+      fputs(buf, wfp);
+    }
+  }
+  if (std::strlen(cd[n].adr) > 0) {
+    snprintf(buf, sizeof(buf),":A %s\n", cd[n].adr);
+    fputs(buf, wfp);
+  }
+  save_skills_cd(n, wfp);
+  chrex = cd[n].extension;
+  while (chrex != nullptr) {
+    snprintf(buf, sizeof(buf),":?%s\n", chrex->ext_data);
+    fputs(buf, wfp);
+    chrex = chrex->next;
+  }
+  CPYSTR(buf, ".\n");
+  fputs(buf, wfp);
+  efclose(wfp);
+  efclose(rfp);
+  return (1);
+}
+
+/* 出発時の読み出し。load_cd() の単一ファイル版。
+   戻り値: 1 = 読み込み成功 / 0 = レコード無し / -2 = ブロック破損。
+   破損時は事前走査で検出し、cd[n] には一切触れない。
+   重複オンラインチェックはしない (出発は本人の権利)。 */
+int hub_load_cd(int n, const char *file)
+{
+  FILE  *fp;
+  std::array<char, 256> buf;
+  std::array<char, 32> name;
+  char  *p;
+  int    i, j, k;
+  CHRExData **chrex;
+
+  if ((fp = efopen((char *) file, "rb")) == nullptr)
+    return (0);
+  /* 事前走査: 自ブロックが '.' で閉じていることを確認する */
+  {
+    int found = 0, closed = 0;
+    while (1) {
+      if (efgets(buf.data(), 255, fp) == nullptr)
+        break;
+      if (*buf.data() != ':')
+        continue;
+      for (i = 0, p = buf.data() + 1; *p && cd[n].uid[i] && *p == cd[n].uid[i]; i++, p++);
+      if (cd[n].uid[i] || !fisspace(*p)) {
+        while (1) {
+          if (efgets(buf.data(), 255, fp) == nullptr)
+            break;
+          if (*buf.data() == '.')
+            break;
+        }
+        continue;
+      }
+      found = 1;
+      while (1) {
+        if (efgets(buf.data(), 255, fp) == nullptr)
+          break;
+        if (*buf.data() == '.') {
+          closed = 1;
+          break;
+        }
+      }
+      break;
+    }
+    efclose(fp);
+    if (!found)
+      return (0);
+    if (!closed)
+      return (-2);
+  }
+  if ((fp = efopen((char *) file, "rb")) == nullptr)
+    return (0);
+  while (1) {
+    if (efgets(buf.data(), 255, fp) == nullptr)
+      break;
+    if (*buf.data() != ':')
+      continue;
+    for (i = 0, p = buf.data() + 1; *p && cd[n].uid[i] && *p == cd[n].uid[i]; i++, p++);
+    if (cd[n].uid[i] || !fisspace(*p)) {
+      while (1) {
+        if (efgets(buf.data(), 255, fp) == nullptr)
+          break;
+        if (*buf.data() == '.')
+          break;
+      }
+      continue;
+    }
+    SKIP_SPACE(p);
+    for (i = 0; i < 31 && *p != '\0' && (!fisspace(*p) || !fisspace(*(p + 1)));
+         name[i++] = *(p++));
+    for (; i <= 31; name[i++] = 0);
+    cd[n].name = findstr(name.data());
+    cd[n].cg = cd[n].ocg = nullptr;
+    cd[n].lv[LV_FIGHTER] = decimal_load(4, &p);
+    cd[n].lv[LV_WIZARD] = decimal_load(4, &p);
+    cd[n].lv[LV_MERCHANT] = decimal_load(4, &p);
+    cd[n].lv[LV_CREATER] = decimal_load(4, &p);
+    cd[n].align = decimal_load(2, &p);
+    cd[n].mhp = decimal_load(4, &p);
+    cd[n].hp = decimal_load(4, &p);
+    cd[n].mmp = decimal_load(4, &p);
+    cd[n].mp = decimal_load(4, &p);
+    cd[n].gp = decimal_load(4, &p);
+    cd[n].exp = decimal_load(8, &p);
+    cd[n].x = decimal_load(3, &p);
+    cd[n].y = decimal_load(3, &p);
+    cd[n].d = decimal_load(1, &p);
+    cd[n].last = hexadecimal_load(8, &p);
+    if (offline_exp && cd[n].exp < 99999999) {
+      cd[n].exp += (time(nullptr) - cd[n].last) / 60;
+      if (cd[n].exp >= 99999999)
+        cd[n].exp = 99999998;
+    }
+    SKIP_SPACE(p);
+    CPYSTR(cd[n].adr, p);
+    for (i = 0; i < (int) sizeof(cd[n].adr) - 1 && cd[n].adr[i] != '\n'; i++);
+    for (; i <= (int) sizeof(cd[n].adr) - 1; cd[n].adr[i++] = 0);
+    cd[n].formatA = nullptr;
+    if (cd[n].adr[0] != '\0' && std::strstr(cd[n].adr, "@") == nullptr) {
+      cd[n].formatA = findstr(cd[n].adr);
+      cd[n].adr[0] = '\0';
+    }
+    if (cd[n].x < 1 || cd[n].x >= MAX_X - 1 || cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
+      cd[n].x = cd[n].y = 1;
+    cd[n].by = cd[n].bx = -1;
+    cd[n].ix = cd[n].x;
+    cd[n].iy = cd[n].y;
+    for (i = 0; i < MAX_CN; i++)
+      cd[n].cn[i] = 0;
+    cd[n].moral = 99;
+    cd[n].st = ST_COMMAND;
+    cd[n].wt = 0;
+    cd[n].anmf = 0;
+    cd[n].m_wait = cd[n].m_wait_c = 0;
+    cd[n].s_wait = cd[n].s_wait_c = 0;
+    cd[n].modef = MD_BOARD;
+    cd[n].undetect = ID_NONE;
+    cd[n].innate = IA_NONE;
+    cd[n].wd = WD_FORE;
+    cd[n].angry = -1;
+    cd[n].damaged = -1;
+    cd[n].cooldown = 0;
+    cd[n].trace = -1;
+    cd[n].afn = cd[n].dfn = cd[n].sfn = FN_NONE;
+    cd[n].parse = 0;
+    cd[n].sg = 0;
+    CN_ALAG(n) = 0;
+    cd[n].auth = nullptr;
+    cd[n].party = 0;
+    cd[n].pflag = 0;
+    chrex = &(cd[n].extension);
+    skill_clear(n);
+    for (i = 0, j = 0;;) {
+      if (efgets(buf.data(), 255, fp) == nullptr)
+        break;
+      if (*buf.data() != ':')
+        break;
+      p = buf.data() + 1;
+      switch (*(p++)) {
+      case 'M':
+        if (i >= MAX_MAGICS)
+          break;
+        SKIP_SPACE(p);
+        load_spell(&(cd[n].md[i]), p);
+        if (cd[n].exp < 99999999)
+          cd[n].md[i].is_inherence = 0;
+        i++;
+        break;
+      case 'I':
+        if (j >= MAX_ITEMS)
+          break;
+        SKIP_SPACE(p);
+        if (load_item(&(cd[n].id[j]), p) != 1) {
+        }
+        j++;
+        break;
+      case 'G':
+      case 'g':
+        SKIP_SPACE(p);
+        loadstr(name.data(), &p, '\n', 16);
+        for (k = 15; k > 0; k--)
+          if (std::isspace(name[k]))
+            name[k] = 0;
+        if (buf[1] == 'G')
+          cd[n].cg = findstr(name.data());
+        else
+          cd[n].ocg = findstr(name.data());
+        break;
+      case 'C':
+        SKIP_SPACE(p);
+        k = decimal_load(2, &p);
+        if (k >= 0 && k < MAX_CN)
+          sscanf(p, "%i", &(cd[n].cn[k]));
+        break;
+      case 'A':
+        SKIP_SPACE(p);
+        loadstr(cd[n].adr, &p, '\n', sizeof(cd[n].adr) - 1);
+        break;
+      case 'S':
+        load_skills(n, p);
+        break;
+      default:
+        p--;
+      case '?':
+        chrex = load_chrex(chrex, p);
+      }
+    }
+    for (; i < MAX_MAGICS; i++) {
+      cd[n].md[i].spell = nullptr;
+      cd[n].md[i].effect = EF_NONE;
+      cd[n].md[i].fn = FN_NONE;
+      cd[n].md[i].is_inherence = 0;
+      cd[n].md[i].extension = nullptr;
+    }
+    for (; j < MAX_ITEMS; j++)
+      delete_item(&(cd[n].id[j]));
+    cd[n].eye = 1;
+    for (i = 0; i < MAX_TALKS; i++) {
+      cd[n].td[i].type = TT_NONE;
+      cd[n].td[i].string = nullptr;
+    }
+    efclose(fp);
+    load_sav(n);
+    switch (load_authority(n)) {
+    case 1:
+      dmcheck_write(n, DMM_MASTER_ACCESS_ERR1);
+      break;
+    case 2:
+      dmcheck_write(n, DMM_MASTER_ACCESS_ERR2);
+      break;
+    case 0:
+      break;
+    }
+    return (1);
+  }
+  efclose(fp);
+  return (0);
+}
+
+/* 既成ブロック文字列を保管庫へ書く (同 uid の既存ブロックは置き換える) */
+static int hub_write_block(const char *file, const char *uid, const char *block)
+{
+  FILE  *rfp, *wfp;
+  char   buf[256];
+  char   bak[80];
+  char  *p;
+  int    i;
+
+  snprintf(bak, sizeof(bak), "%s.bak", file);
+  if ((wfp = efopen(bak, "wb")) == nullptr)
+    return (0);
+  if ((rfp = efopen((char *) file, "rb")) != nullptr) {
+    while (efgets(buf, 255, rfp) != nullptr)
+      fputs(buf, wfp);
+    efclose(rfp);
+  }
+  efclose(wfp);
+  if ((rfp = efopen(bak, "rb")) == nullptr)
+    return (0);
+  if ((wfp = efopen((char *) file, "wb")) == nullptr) {
+    efclose(rfp);
+    return (0);
+  }
+  while (1) {
+    if (efgets(buf, 255, rfp) == nullptr)
+      break;
+    if (*buf != ':')
+      break;
+    for (i = 0, p = buf + 1; *p && uid[i] && *p == uid[i]; i++, p++);
+    if (!uid[i] && fisspace(*p)) {
+      while (1) {
+        if (efgets(buf, 255, rfp) == nullptr)
+          break;
+        if (*buf == '.')
+          break;
+      }
+      continue;
+    }
+    fputs(buf, wfp);
+    while (1) {
+      if (efgets(buf, 255, rfp) == nullptr)
+        break;
+      fputs(buf, wfp);
+      if (*buf == '.')
+        break;
+    }
+  }
+  fputs(block, wfp);
+  efclose(wfp);
+  efclose(rfp);
+  return (1);
+}
+
+/* 初期キャラの作成。初期値は new_user() の初期値表の複写で、
+   new_user() 自体は呼ばない (登録経路と分離するため)。
+   グラは初期値 = 無設定 (cg/ocg の行自体を書かない)。
+   GP の換金アイテム化も new_user と同じだが、税プールには触れない。 */
+int hub_create_initial(const char *file, const char *uid, const char *name)
+{
+  char   block[4096];
+  char   line[256];
+  char   ibuf[64];
+  int    len = 0;
+  int    gp;
+  int    has_item = 0;
+  ItemData id = {};
+  MagicData md = {};
+
+  gp = cirate * 10;
+  if (gp > 9999) {
+    CPYSTR(ibuf, "10 Msp  0505 10 l 10 00 10 00");
+    if (load_item(&id, ibuf) == 1)
+      has_item = 1;
+    gp = 0;
+  }
+  len += snprintf(block + len, sizeof(block) - (size_t) len,
+    ":%-15s %-31s %04i %04i %04i %04i %02i %04li %04li %04li %04li %04i %08i %03i %03i %01i %08lx %s\n"
+    ,uid, name
+    ,0, 0, 0, 0, 0
+    ,(long) 1000, (long) 1000, (long) 1000, (long) 1000
+    ,gp, 0, addx, addy, 0
+    ,(long) time(nullptr), "");
+  md.spell = findstr("Cure");
+  md.effect = EF_HEAL;
+  md.fn = FN_NONE;
+  CPYSTR(line, ":M ");
+  save_spell(&md, line + 2, sizeof(line) - 2);
+  len += snprintf(block + len, sizeof(block) - (size_t) len, "%s", line);
+  if (has_item) {
+    CPYSTR(line, ":I ");
+    save_item(&id, line + 2, sizeof(line) - 2);
+    len += snprintf(block + len, sizeof(block) - (size_t) len, "%s", line);
+  }
+  len += snprintf(block + len, sizeof(block) - (size_t) len, ".\n");
+  if (!hub_write_block(file, uid, block))
+    return (0);
+  {
+    std::array<char, 256> lbuf;
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : initial character created in %s for %s", file, uid);
+    log_print(lbuf.data());
+  }
+  return (1);
+}
+
+/* 世界上のキャラを中立化する。どちらのグループのデータも着ない
+   仮レコード (new_user の初期値表に準じたダミー値) へ差し替える。
+   uid / fd / st / cv / wt / 座標 / modef は呼び出し側の文脈を保持する。 */
+void hub_neutralize(int n, const char *name)
+{
+  int i;
+
+  if (cd[n].auth) {
+    if (cd[n].auth->territory)
+      free(cd[n].auth->territory);
+    free(cd[n].auth);
+    cd[n].auth = nullptr;
+  }
+  erase_chrex(cd[n].extension);
+  cd[n].extension = nullptr;
+  cd[n].name = findstr((char *) (name ? name : ""));
+  cd[n].cg = cd[n].ocg = nullptr;
+  for (i = 0; i < MAX_LEVEL; i++)
+    cd[n].lv[i] = 0;
+  cd[n].align = 0;
+  cd[n].mhp = cd[n].hp = 1000;
+  cd[n].mmp = cd[n].mp = 1000;
+  cd[n].gp = 0;
+  cd[n].exp = 0;
+  cd[n].moral = 99;
+  cd[n].d = 0;
+  cd[n].eye = 1;
+  cd[n].adr[0] = '\0';
+  cd[n].formatA = nullptr;
+  cd[n].last = time(nullptr);
+  for (i = 0; i < MAX_ITEMS; i++)
+    delete_item(&(cd[n].id[i]));
+  cd[n].weq = cd[n].aeq = cd[n].oeq = nullptr;
+  for (i = 0; i < MAX_MAGICS; i++) {
+    cd[n].md[i].spell = nullptr;
+    cd[n].md[i].effect = EF_NONE;
+    cd[n].md[i].fn = FN_NONE;
+    cd[n].md[i].is_inherence = 0;
+    cd[n].md[i].extension = nullptr;
+  }
+  cd[n].md[0].spell = findstr("Cure");
+  cd[n].md[0].effect = EF_HEAL;
+  for (i = 0; i < MAX_TALKS; i++) {
+    cd[n].td[i].type = TT_NONE;
+    cd[n].td[i].string = nullptr;
+  }
+  for (i = 0; i < MAX_CN; i++)
+    cd[n].cn[i] = 0;
+  skill_clear(n);
+  cd[n].afn = cd[n].dfn = cd[n].sfn = FN_NONE;
+  cd[n].angry = cd[n].damaged = cd[n].trace = -1;
+  cd[n].anmf = cd[n].anmt = 0;
+  cd[n].m_wait = cd[n].m_wait_c = 0;
+  cd[n].s_wait = cd[n].s_wait_c = 0;
+  cd[n].cooldown = 0;
+  cd[n].undetect = ID_NONE;
+  cd[n].innate = IA_NONE;
+  cd[n].wd = WD_FORE;
+  cd[n].party = 0;
+  cd[n].pflag = 0;
+  cd[n].sg = 0;
+  cd[n].parse = 0;
+  cd[n].bx = cd[n].by = -1;
+  CN_ALAG(n) = 0;
+}
+
+/* 到着処理: 着地セル -> ゲート -> 印でグループを判別し、
+   届いたレコードをそのグループの保管庫へ収納する。
+   相手側に同 uid が無ければ初期キャラを作成する。
+   その後、世界上のキャラは中立化する。 */
+int hub_arrive(int i)
+{
+  std::array<char, 256> lbuf;
+  int    cn, mark = 0;
+  const char *mine, *other;
+
+  for (cn = 0; cn < gatemax; cn++) {
+    if (gatedata[cn] == nullptr)
+      continue;
+    if (gatedata[cn][0].di != 'G' && gatedata[cn][0].di != 'g')
+      continue;
+    if (gatedata[cn][1].di == cd[i].x && gatedata[cn][2].di == cd[i].y) {
+      int m = hub_gatemark ? hub_gatemark[cn] : 0;
+      if (m == 'A' || m == 'B') {
+        mark = m;
+        break;
+      }
+      if (!mark)
+        mark = m;
+    }
+  }
+  if (mark != 'A' && mark != 'B') {
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : arrival refused (no group) %s at (%i,%i)",
+             cd[i].uid, cd[i].x, cd[i].y);
+    log_print(lbuf.data());
+    return (0);
+  }
+  mine  = (mark == 'A') ? hub_file_a : hub_file_b;
+  other = (mark == 'A') ? hub_file_b : hub_file_a;
+  if (!hub_save_cd(i, mine)) {
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : arrival store failed %s -> %s", cd[i].uid, mine);
+    log_print(lbuf.data());
+    return (0);
+  }
+  if (!hub_search_cd(other, cd[i].uid, nullptr)) {
+    if (!hub_create_initial(other, cd[i].uid, cd[i].name)) {
+      snprintf(lbuf.data(), lbuf.size(),
+               "hub      : initial create failed %s -> %s", cd[i].uid, other);
+      log_print(lbuf.data());
+    }
+  }
+  hub_neutralize(i, cd[i].name);
+  snprintf(lbuf.data(), lbuf.size(),
+           "hub      : arrival stored %s in group %c", cd[i].uid, mark);
+  log_print(lbuf.data());
+  return (1);
+}
+
+/* 出発処理: load_gate() のゲート確定直後に呼ばれる。
+   印の無いゲートは拒否 (fail-closed)。印のあるゲートでは
+   行き先グループの実レコードへ差し替えてから通常経路へ進ませる。
+   戻り値 0 のとき load_gate は転送を中止する。 */
+int hub_departure(int n, int cn)
+{
+  std::array<char, 256> lbuf;
+  std::array<char, 32> nm;
+  int    mark = hub_gatemark ? hub_gatemark[cn] : 0;
+  const char *file, *other;
+  /* Hub DM: a master character (exp max) never leaves through a
+     gate -- the same rule stock load_gate applies after the swap
+     (DMM_TRANS_NO_MASTER). Refuse before swapping so the master
+     can neither create nor carry archive records. */
+  if (cd[n].exp == 99999999) {
+    dmcheck_write(n, DMM_TRANS_NO_MASTER);
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : gate refused (master) %s", cd[n].uid);
+    log_print(lbuf.data());
+    return (0);
+  }
+  if (mark != 'A' && mark != 'B' && hub_gatemark != nullptr) {
+    int k;
+    for (k = 0; k < gatemax; k++) {
+      if (gatedata[k] == nullptr || k == cn)
+        continue;
+      if (gatedata[k][1].di == gatedata[cn][1].di &&
+          gatedata[k][2].di == gatedata[cn][2].di &&
+          (hub_gatemark[k] == 'A' || hub_gatemark[k] == 'B')) {
+        mark = hub_gatemark[k];
+        break;
+      }
+    }
+  }
+  int    px, py, pd, pix, piy, mf, r;
+
+  if (mark != 'A' && mark != 'B') {
+    dmcheck_write(n, DMM_HUB_GATE_DENIED);
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : gate refused (no mark) %s", cd[n].uid);
+    log_print(lbuf.data());
+    return (0);
+  }
+  if (gatedata[cn][6].dp[0] == '-') {
+    dmcheck_write(n, DMM_HUB_GATE_DENIED);
+    log_print("hub      : gate refused (marked internal gate)");
+    return (0);
+  }
+  file  = (mark == 'A') ? hub_file_a : hub_file_b;
+  other = (mark == 'A') ? hub_file_b : hub_file_a;
+  px = cd[n].x; py = cd[n].y; pd = cd[n].d;
+  pix = cd[n].ix; piy = cd[n].iy; mf = cd[n].modef;
+  r = hub_load_cd(n, file);
+  if (r == 0) {
+    /* 自グループにレコードが無い = 初回出発。相手側の名前で初期作成する */
+    if (hub_search_cd(other, cd[n].uid, nm.data()))
+      r = hub_create_initial(file, cd[n].uid, nm.data()) ? hub_load_cd(n, file) : -1;
+    else if (cd[n].name && cd[n].name[0])
+      r = hub_create_initial(file, cd[n].uid, cd[n].name) ? hub_load_cd(n, file) : -1;
+  }
+  if (r != 1) {
+    dmcheck_write(n, DMM_HUB_NO_RECORD);
+    snprintf(lbuf.data(), lbuf.size(),
+             "hub      : departure failed %s from %s (r=%i)", cd[n].uid, file, r);
+    log_print(lbuf.data());
+    return (0);
+  }
+  cd[n].x = px; cd[n].y = py; cd[n].d = pd;
+  cd[n].ix = pix; cd[n].iy = piy; cd[n].modef = mf;
+  snprintf(lbuf.data(), lbuf.size(),
+           "hub      : departure %s from group %c", cd[n].uid, mark);
+  log_print(lbuf.data());
+  return (1);
+}
+
+/* 直接ログイン (事故復旧用)。phi.cda / phi.cdb は存在サーチにだけ使い、
+   データとしては読み込まない。入場は中立の仮レコード。
+   戻り値: 1 = 入場可 / 0 = 存在しない / -1 = 二重ログイン */
+int hub_login(int n)
+{
+  std::array<char, 32> nm;
+  std::array<char, 256> lbuf;
+  int    i;
+
+  /* Hub DM master exception (2026-11-27): phi.cd holds only the
+     master character. Try it first; load_cd also sets the master
+     authority (load_authority). A master (exp max) enters with its
+     real record so it can administer the world; the magic side of
+     the exception is scoped to the shutdown spells in
+     hub_command_denied (phi_dm.cpp) and spell_analyze
+     (phi_magic.cpp). A non-master block in phi.cd (a neutral
+     record saved back on disconnect) is not a real login: keep
+     its name and enter through the neutral path below instead. */
+  i = load_cd(n, 1);
+  if (i < 0)
+    return (-1);
+  if (i > 0 && cd[n].exp == 99999999) {
+    cd[n].type = CT_NORMAL;
+    cd[n].wt = 0;           /* clear the pre-login timeout (see below) */
+    cd[n].x = cd[n].ix = addx;
+    cd[n].y = cd[n].iy = addy;
+    cd[n].st = ST_COMMAND;
+    snprintf(lbuf.data(), lbuf.size(), "hub      : master login %s", cd[n].uid);
+    log_print(lbuf.data());
+    return (1);
+  }
+  if (i > 0) {
+    std::strncpy(nm.data(), cd[n].name ? cd[n].name : "", 31);
+    nm[31] = '\0';
+    hub_neutralize(n, nm.data());
+    cd[n].type = CT_NORMAL;
+    cd[n].wt = 0;
+    cd[n].x = cd[n].ix = addx;
+    cd[n].y = cd[n].iy = addy;
+    cd[n].st = ST_COMMAND;
+    snprintf(lbuf.data(), lbuf.size(), "hub      : direct login %s", cd[n].uid);
+    log_print(lbuf.data());
+    return (1);
+  }
+
+  if (!hub_search_cd(hub_file_a, cd[n].uid, nm.data()) &&
+      !hub_search_cd(hub_file_b, cd[n].uid, nm.data())) {
+    if (!std::strcmp(cd[n].uid, "newuser"))
+      log_print("hub      : registration refused (newuser)");
+    return (0);
+  }
+  for (i = 1; i < MAX_NTTYS; i++)
+    if (i != n && (cd[i].type || (cd[i].st > ST_TRANSSELECT && cd[i].st <= ST_RECEIVECOMPLETE))
+        && !std::strcmp(cd[n].uid, cd[i].uid))
+      return (-1);
+  hub_neutralize(n, nm.data());
+  cd[n].type = CT_NORMAL;   /* Hub DM: enter the world as a normal (neutral) character */
+  cd[n].wt = 0;             /* Hub DM: clear the pre-login timeout left by init_connected_cd */
+  cd[n].x = cd[n].ix = addx;
+  cd[n].y = cd[n].iy = addy;
+  cd[n].st = ST_COMMAND;
+  snprintf(lbuf.data(), lbuf.size(), "hub      : direct login %s", cd[n].uid);
+  log_print(lbuf.data());
+  return (1);
+}
+
 void   load_gate(int n, int gn)
 {
   std::array<char, 256> wbuf;
@@ -5768,6 +6591,10 @@ void   load_gate(int n, int gn)
       continue;
     if ((++i) < gn)
       continue;
+    /* Hub DM: unmarked gates are refused; marked gates swap in the
+       destination group's real record before the stock flow runs */
+    if (hub_enabled && !hub_departure(n, cn))
+      return;
     /* add area flag & bug fix 20000630 */
     if (gatedata[cn][6].dp[0] != '-') {
       if (map[y][x].tip & T_SWITCH)
@@ -5897,7 +6724,8 @@ void   load_gate(int n, int gn)
       while (!save_sav(n)); /* for saved flags 20010622 */
       qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
       pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
-      while (!save_cd(n, 1));
+      if (!hub_enabled)
+        while (!save_cd(n, 1)); /* Hub DM: never store real records in phi.cd */
       cd[n].type = CT_NOEXIST;
       cd[n].st = ST_TRYRESERVE; /* ST_TRANSFER; change against abnomal process sequence 20000725 */
       cd[n].wt = 600;
@@ -6019,13 +6847,17 @@ void  get_gaten(int f, int n,int x,int y,int xx,int yy,
   std::array<char, 256> buf;
   int    cn, i, j;
   ATOM **newdata;
+  char  *newmarks = hub_gatemark;   /* Hub DM */
 
+  char  keepmark = 0;   /* Hub DM: mark of a refreshed gate survives */
   for(i=0, cn=0; cn<gatemax; cn++) {
     if(gatedata[cn]==nullptr)
       continue;
     if(gatedata[cn][0].di == 'G' &&
        !std::strcmp(land,gatedata[cn][5].dp) &&
        !std::strncmp(ip,gatedata[cn][6].dp,std::strlen(ip))) {
+      if (hub_gatemark != nullptr && hub_gatemark[cn])
+        keepmark = hub_gatemark[cn];
       free(gatedata[cn]);
       gatedata[cn] = nullptr;
       continue;
@@ -6043,6 +6875,14 @@ void  get_gaten(int f, int n,int x,int y,int xx,int yy,
       log_print("Insufficient memory for gate data\n");
       return;
     }
+    if (hub_gatemark != nullptr) {   /* Hub DM */
+      newmarks = (char *) malloc(sizeof(char) * i);
+      if (newmarks == nullptr) {
+        free(newdata);
+        log_print("Insufficient memory for gate data\n");
+        return;
+      }
+    }
   } else {
     newdata = gatedata;
   }
@@ -6050,13 +6890,20 @@ void  get_gaten(int f, int n,int x,int y,int xx,int yy,
   for(j=0, cn = 0; cn < gatemax ; cn++) {
     if(gatedata[cn] == nullptr)
       continue;
-    newdata[j++] = gatedata[cn];
+    newdata[j] = gatedata[cn];
+    if (newmarks != nullptr && hub_gatemark != nullptr)
+      newmarks[j] = hub_gatemark[cn];   /* Hub DM */
+    j++;
   }
 
   if (gatemax < i) {
     free(gatedata);
     gatedata = newdata;
     gatemax = i;
+    if (newmarks != hub_gatemark) {   /* Hub DM */
+      free(hub_gatemark);
+      hub_gatemark = newmarks;
+    }
   }
 
   gatedata[j] = (ATOM *) malloc(sizeof(ATOM) * 8);
@@ -6070,9 +6917,13 @@ void  get_gaten(int f, int n,int x,int y,int xx,int yy,
   snprintf(buf.data(), buf.size(),"%s %05i", cd[n].str, port);
   gatedata[j][6].dp = findstr(buf.data());
   gatedata[j][7].dl = 0;
+  if (hub_gatemark != nullptr)
+    hub_gatemark[j] = keepmark;   /* Hub DM: refreshed gates keep their mark */
 
   for(j++; j < gatemax ; j++) {
     gatedata[j] = nullptr;
+    if (hub_gatemark != nullptr)
+      hub_gatemark[j] = 0;   /* Hub DM */
   }
 
 }
@@ -6165,6 +7016,8 @@ void   put_gate(int f)
     if (*(buf.data() + 1) != 'G')
       continue;
     p = buf.data() + 2;
+    if (hub_enabled && (buf[2] == 'A' || buf[2] == 'B') && buf[3] == ' ')
+      p++;   /* Hub DM: skip the :GA / :GB mark */
     x = decimal_load(3, &p);
     y = decimal_load(3, &p);
     xx = decimal_load(3, &p);
@@ -6235,6 +7088,8 @@ void   send_down()
     if (*(rbuf.data() + 1) != 'G')
       continue;
     p = rbuf.data() + 19;
+    if (hub_enabled && (rbuf[2] == 'A' || rbuf[2] == 'B') && rbuf[3] == ' ')
+      p++;   /* Hub DM: :GA / :GB shifts the land name by one */
     loadstr(nm1.data(), &p, DSPACE, 32); /* 世界名称 */
     SKIP_SPACE(p);
     loadstr(nm.data(), &p, ' ', 32); /* IP アドレス */
@@ -7129,12 +7984,6 @@ void npc_action_effect(int n, int sx, int sy, int f, int l)
   }
 }
 
-/* 条件25 (HP/MP 境界交差) の変動文脈 (PHIDM NEO extension)。
- * phi_calc.cpp の check_switch25() が評価直前に設定し、評価後に戻す。 */
-int sw25_change_kind = -1;
-int sw25_change_old = 0;
-int sw25_change_new = 0;
-
 int   load_switch(int n, int sx, int sy, int f)
 {
   ItemData id;
@@ -7333,41 +8182,32 @@ int   load_switch(int n, int sx, int sy, int f)
       }
 
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
-      if (i == 25) {  /* HP/MP 境界交差チェック (PHIDM NEO extension) */
+      if (i == 25) {  /* 現在の HP/MP チェック */
         if (m == 1)
-          continue;   /* レベルゲート不成立 */
+          continue;
 
-        j   = swtd[cn][lpt++].di;   /* 0=HP 1=MP 2=HP+変動量 3=MP+変動量 */
-		exp = swtd[cn][lpt++].dc;  /* 条件式 (> または <) */
-        k   = swtd[cn][lpt++].di;   /* 境界値 */
-        {
-          int mag25 = (j >= 2) ? swtd[cn][lpt++].di : 0;  /* 変動量下限 */
-          int d25;
+        j   = swtd[cn][lpt++].di;
+		exp = swtd[cn][lpt++].dc;
+        k   = swtd[cn][lpt++].di;
+        if (exp == '>') {
+		  m = 0; /* yori ue チェック */;
+		  k++;   /* izyou deha nai */
+		} else if (exp == '<') {
+		  m = 1; /* yori sita チェック */;
+		} else {
+		  m = 0; /* yori ue チェック */;
+		}
 
-          /* 変動した種別 (HP/MP) が一致しないレコードは起動しない */
-          if (sw25_change_kind != (j & 1))
-            continue;
-          /* 境界を跨いだ時だけ起動する: < は「境界値以下に減少した
-             時」、> は「境界値以上に増加した時」で、境界値ちょうどに
-             着地した場合も交差に数える。変動前から領域内にいた場合
-             (境界値ちょうどから更に内側へ動いた場合を含む) と、
-             領域から出る変動では起動しない。 */
-          if (exp == '<') {
-            if (sw25_change_old <= k || sw25_change_new > k)
-              continue;
-          } else {  /* '>' (それ以外も原典互換で '>' 扱い) */
-            if (sw25_change_old >= k || sw25_change_new < k)
-              continue;
-          }
-          /* 変動量下限: 跨いだ一回の変動の大きさが下限未満なら
-             起動しない (下限 0 は不問で、従来レコードの動作)。 */
-          d25 = sw25_change_new - sw25_change_old;
-          if (d25 < 0)
-            d25 = -d25;
-          if (d25 < mag25)
-            continue;
+        switch (j) {
+        case 0: /* 現在HP */
+          if (cd[n].hp < k)
+            m = 1 - m;
+          break;
+        case 1: /* 現在MP */
+          if (cd[n].mp < k)
+            m = 1 - m;
+          break;
         }
-        m = 0;
       }
       /* ↑ADD */
 

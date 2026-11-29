@@ -1221,12 +1221,8 @@ int jb_matk_rate(int n)
 }
 
 /* A GP income amount with the merchant bonus applied. Applied at
- * the moments GP flows in as earnings: ground money pickup and
- * robbery. Jewel exchange is deliberately NOT routed through
- * here: a par-valued currency item (face = purchase price)
- * cycled through a world exchanger would mint the bonus out of
- * tax for free, so exchange always pays exactly face x cirate
- * (excluded since v2.3.2). Switch-spawned GP is deliberately not
+ * the moments GP flows in as earnings: ground money pickup, jewel
+ * exchange and robbery. Switch-spawned GP is deliberately not
  * routed through here at its spawn point (it is paid from tax by
  * the world), but ground money is indistinguishable at pickup
  * time, so spawned money picked up off the ground is bonused too. */
@@ -1881,12 +1877,10 @@ static void pet_pt_load(int *clamped)
 
 /* ---------------- phi.pet records ---------------- */
 
-/* Reload the phi.pt tuning only: the master spell "Load pt".
- * The phi.pet records are per-character runtime state and are
- * deliberately not reloaded here, mirroring "Load class", which
- * reloads phi.cls but leaves the phi.qst string store alone. */
-void pet_pt_reload(void)
+void pet_load(void)
 {
+  pet_store.clear();
+  pet_loaded = 1;
   pet_cfg_defaults();
   int clamped = 0;
   pet_pt_load(&clamped);
@@ -1898,13 +1892,6 @@ void pet_pt_reload(void)
                   clamped);
     log_print(lbuf);
   }
-}
-
-void pet_load(void)
-{
-  pet_store.clear();
-  pet_loaded = 1;
-  pet_pt_reload();
   FILE *fp = efopen((char *)pet_file, (char *)"rb");
   if (!fp) {
     log_print((char *)"pet      : phi.pet not found"

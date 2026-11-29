@@ -97,6 +97,10 @@ MSGData *msgd;
 int      msgn;
 ATOM **gatedata;
 int    gatemax;
+int    hub_enabled;                    /* Hub DM */
+char   hub_file_a[64] = "phi.cda";     /* Hub DM */
+char   hub_file_b[64] = "phi.cdb";     /* Hub DM */
+char  *hub_gatemark;                   /* Hub DM */
 PowerSpellData power_spell[MAX_POWER_SPELL];
 int    is_see_burst;
 int    is_need_charge_time;
@@ -336,6 +340,7 @@ int    main(int argc, char **argv)
   qstr_load();   /* PHIDM NEO extension: phi.qst string store */
   jb_load();     /* PHIDM NEO extension: phi.jb job/gender system */
   pet_load();    /* PHIDM NEO extension: phi.pet pet system */
+  hub_load();    /* Hub DM extension: phi.hub */
   oldh = hour = (int) (timestr[11] - '0') * 10 + (int) (timestr[12] - '0') + tslide;
   log_print("start    : Dungeon Master ");
   snprintf(buf, sizeof(buf),"version  : %s ", PHI_VERSION);
@@ -714,7 +719,6 @@ int    main(int argc, char **argv)
 		func_analyze(n, buf);
 	  else if (cd[n].st==ST_ATTACK || cd[n].st==ST_CAST || (cd[n].st!=ST_MSGW && cd[n].wt<=0))
 		input_analyze(n, buf);
-	  chr_position_switch_check(n);
 	  continue;
 	} else {
 	  if (!(i = read_line(n, buf, 240)))
@@ -739,7 +743,7 @@ int    main(int argc, char **argv)
 		  nclose(n);
 		  continue;
 		}
-		if (addf && !std::strcmp(cd[n].uid, "newuser")) {
+		if (addf && !hub_enabled && !std::strcmp(cd[n].uid, "newuser")) {
 		  dmprintf(n, 0, buf, sizeof(buf),DMM_DISP_VERSION);
 		  check_write(n, buf);
 		  check_write(n, "\n");
@@ -753,7 +757,21 @@ int    main(int argc, char **argv)
 		  cd[n].cv = 0;
 		  continue;
 		}
-		if (!(i = load_cd(n, 1))) {
+		if (hub_enabled) {
+		  /* Hub DM: existence search in phi.cda / phi.cdb only */
+		  i = hub_login(n);
+		  if (i < 0) {
+			dmcheck_write(n, DMM_ACCESS_ALREADY);
+			check_write(n, "#x\n");
+			snprintf(buf, sizeof(buf),"w-access : (%i:%i) ", n, cd[n].fd);
+			log_print(buf);
+			close_connect(n);
+			continue;
+		  }
+		} else {
+		  i = load_cd(n, 1);
+		}
+		if (!i) {
 		  dmcheck_write(n, DMM_NO_CHARACTER);
 		  check_write(n, "#x\n");
 		  snprintf(buf, sizeof(buf),"no-chr   : (%i:%i) ", n, cd[n].fd);
@@ -969,6 +987,7 @@ int    main(int argc, char **argv)
 		cd[i].wt = 0;
 		cd[i].ix = cd[i].x;
 		cd[i].iy = cd[i].y;
+		if (hub_enabled) hub_neutralize(i, cd[i].name); /* Hub DM */
 		set_chr(i);
 		print_map(i, 0);
 		check_write(i, errmsg.data());
@@ -1054,6 +1073,7 @@ int    main(int argc, char **argv)
 		 } else if (cd[n].cv >= 5085910)
 		   check_write(n,"#name __\n");
 	  }
+	  if (hub_enabled) hub_neutralize(n, cd[n].name); /* Hub DM */
 	  dmcheck_write(n, DMM_TRANS_NO_MISS_DEST);
 	  if(!std::strcmp(cd[i=cd[n].vf].uid, cd[n].uid)){
 		check_write(i, "#x\n");
@@ -1070,6 +1090,7 @@ int    main(int argc, char **argv)
 		cd[n].wt = 0;
 		cd[n].ix = cd[n].x;
 		cd[n].iy = cd[n].y;
+		if (hub_enabled) hub_neutralize(n, cd[n].name); /* Hub DM */
 		dmcheck_write(n, DMM_TRANS_NO_MISS_DEST);
 	  } else {
 		snprintf(buf, sizeof(buf),"chr-trs  : (%i:%i) %s ", i,cd[i].fd,cd[n].name);
@@ -1116,8 +1137,20 @@ int    main(int argc, char **argv)
 		continue;	   /* キャラクター構築途中 */
 	  } 			   /* キャラクター構築完成 */
 	  cd[i].wt = 600; /* 列車事故対策 20000718 */
+	  if (hub_enabled) {
+		/* Hub DM: store the arrived record in the group archive and
+		   neutralize the in-world character. Never write phi.cd. */
+		if (!hub_arrive(i)) {
+		  check_write(n, "#rcv-no\n");
+		  snprintf(buf, sizeof(buf),"hub-rcv-no: (%i:%i) ", n, cd[n].fd);
+		  log_print(buf);
+		  close_connect(n);
+		  continue;
+		}
+	  }
 	  check_write(n, "#rcv-ok\n");
-	  while (!save_cd(i, 1));
+	  if (!hub_enabled)
+		while (!save_cd(i, 1));
 	  snprintf(buf, sizeof(buf),"chr-rcv  : (%i:%i) ", n, cd[n].fd);
 	  log_print(buf);
 	  close_connect(n);
@@ -1155,6 +1188,7 @@ int    main(int argc, char **argv)
 	  cd[n].wt = 0;
 	  cd[n].ix = cd[n].x;
 	  cd[n].iy = cd[n].y;
+	  if (hub_enabled) hub_neutralize(n, cd[n].name); /* Hub DM */
 	  set_chr(n);
 	  if (IS_CGCHGED(n)) { /* bug fix by Qajin 19991228 */
 		 if (cd[n].cv >= 5090152) { 			/* phiwin/tphi 識別追加  added 20000101 */
@@ -1210,13 +1244,6 @@ int    main(int argc, char **argv)
 		#endif
 		  check_write(n, buf); /* ここまで */
 
-	  /* 到着バッチの残り (サイズ・スタイル等の指定行) を先に適用して
-	   * から最初の地図を描く。ログイン時は #open が地図を出さず、
-	   * 続く #ex-map の処理が適用後の大きさで描くので、到着時も
-	   * 順序をそろえる (2026-11-26)。指定行を持たない旧クライアント
-	   * では何も読み出されず、従来どおり既定サイズで描く。 */
-	  while (peek_protocol(n, buf, 240)) /* protocol priority top 20010208 */
-		func_analyze(n, buf);
 	  print_map(n, 0);
 	  dmcheck_write(n, DMM_TRANS_COMP);
 	  if (autoeqf) {
@@ -1316,7 +1343,11 @@ int    main(int argc, char **argv)
    	  snprintf(buf, sizeof(buf), "#version-srv %s\n", PHI_PROT_VERS);
 	  check_write(n, buf);
 	} else if (!std::strncmp(buf,"#ex-register", 12)) {
-		if (ex_register(n, buf+12)) {
+		if (hub_enabled) {
+			/* Hub DM: new registration is refused */
+			log_print("hub      : #ex-register refused");
+			check_write(n, "#ex-register reject name pass image mail");
+		} else if (ex_register(n, buf+12)) {
 			ex_notice(n,1); /* add for SD51 */
 			dmprintf(n, 0, buf, sizeof(buf),DMM_ACCESS_NEW);
 			write_companion(n, 0, buf, 1);
@@ -1348,6 +1379,7 @@ int    main(int argc, char **argv)
 			cd[n].st = ST_COMMAND;
 		}
 	} else if (!std::strncmp(buf,"#ex-get", 7)) {
+		if (!hub_enabled) /* Hub DM: no item pickup */
 		ex_get(n, buf+7);
 	} else if (buf[0] != '#') {
 	  if (cd[n].st == ST_USERID || cd[n].st == ST_USERNM ||
@@ -1414,7 +1446,7 @@ void   signal_trap(int sig)
   if (lcnt >= 0) {
 	log_print("data files are back up...");
 #if defined(__CYGWIN32__)
-	CPYSTR(cmd, "phi.bd phi.bd.bak phi.cd phi.cd.bak phi.dd phi.id phi.od phi.pet phi.qst phi.sd phi.sd.bak phi.td phi.td.bak backup/");
+	CPYSTR(cmd, "phi.bd phi.bd.bak phi.cd phi.cd.bak phi.cda phi.cda.bak phi.cdb phi.cdb.bak phi.dd phi.id phi.od phi.pet phi.qst phi.sd phi.sd.bak phi.td phi.td.bak backup/");
 	CPYSTR(buf2, "backup/");
 	spawnlp(_P_WAIT, "cp", "cp", cmd, buf2, 0);
 #elif defined(_WIN32)
@@ -1422,7 +1454,8 @@ void   signal_trap(int sig)
 	{
 	  static const char *backup_files[] = {
 	    "phi.bd", "phi.bd.bak", "phi.cd", "phi.cd.bak", "phi.dd",
-	    "phi.id", "phi.od", "phi.pet", "phi.qst", "phi.sd",
+	    "phi.id", "phi.od", "phi.cda", "phi.cda.bak", "phi.cdb",
+	    "phi.cdb.bak", "phi.pet", "phi.qst", "phi.sd",
 	    "phi.sd.bak", "phi.td", "phi.td.bak"
 	  };
 	  for (unsigned fi = 0; fi < sizeof(backup_files) / sizeof(backup_files[0]); fi++) {
@@ -1433,7 +1466,7 @@ void   signal_trap(int sig)
 	  }
 	}
 #else
-	CPYSTR(cmd, "cp phi.bd phi.bd.bak phi.cd phi.cd.bak phi.dd phi.id phi.od phi.pet phi.qst phi.sd phi.sd.bak phi.td phi.td.bak backup/");
+	CPYSTR(cmd, "cp phi.bd phi.bd.bak phi.cd phi.cd.bak phi.cda phi.cda.bak phi.cdb phi.cdb.bak phi.dd phi.id phi.od phi.pet phi.qst phi.sd phi.sd.bak phi.td phi.td.bak backup/");
 	system(cmd);
 #endif
   }
@@ -4000,6 +4033,45 @@ void   itemlist(char *buf, int n, ItemData * id, int j, int siz)
   strlcat(buf, buf2, siz);
 }
 
+/* Hub DM: gameplay commands are not accepted in hub mode.
+   Movement / display / session commands and plain speech
+   (the fall-through at the end of command_analyze) pass through.
+   Returns 1 when the command was refused. */
+static int hub_command_denied(int n, char *com)
+{
+  static const char *deny[] = {
+    "hit", "cast", "spells",              /* attack / magic */
+    "get", "put", "use", "equip", "unequip", "sort", "pay", /* items / money */
+    "sendmail", "readmail", "delmail", "mail",              /* mail */
+    "board", "read", "write",             /* bulletin board */
+    "address", "title", "setcg", "erase", /* profile / appearance */
+    "action", "fakeaction", "gfakeaction", "priv",
+    "wizeye", "dmsetupcheck",
+    "skill", "join", "guard", "show", "bye", /* extended (party / skill) */
+    nullptr
+  };
+  char   head[32];
+  int    i;
+
+  for (i = 0; i < 31 && com[i] && !fisspace(com[i]); i++)
+    head[i] = com[i];
+  head[i] = '\0';
+  for (i = 0; deny[i]; i++) {
+    if (!std::strcmp(head, deny[i])) {
+      /* Hub DM master exception (2026-11-27): the master character
+         (exp max, the only record in phi.cd) may use "cast".
+         spell_analyze (phi_magic.cpp) lets the master cast any
+         spell (2026-11-29, operator's request); non-master
+         characters cannot cast at all. */
+      if (!std::strcmp(head, "cast") && cd[n].exp == 99999999)
+        continue;
+      dmcheck_write(n, DMM_HUB_NO_COMMAND);
+      return (1);
+    }
+  }
+  return (0);
+}
+
 int    command_analyze(int n, char *com)
 {
   /* buf は CATSTR の宛先のため C 配列のまま */
@@ -4015,6 +4087,8 @@ int    command_analyze(int n, char *com)
 
   i = 0;
   if (*com == 0)
+	return (0);
+  if (hub_enabled && n < MAX_NTTYS && hub_command_denied(n, com))
 	return (0);
   if (!std::strcmp(com, "exit") ||
 	 !std::strcmp(com, "quit")) {
