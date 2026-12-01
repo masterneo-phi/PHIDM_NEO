@@ -3935,6 +3935,8 @@ void   load_td_swt()
       case 11:      /* あるレベルに達してない時 */
       case 16:      /* 無言プレート */
       case 25:      /* ADD スイッチデータ追加 2005/11/26 Savarl.F */
+      case 93:    /* プレイヤー専用プレート (PHIDM NEO extension) */
+      case 94:    /* NPC専用プレート (PHIDM NEO extension) */
   abf[lpt++].di = decimal_load(2, &p);  /* レベル種類 */
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
       if (i == 25) {
@@ -4326,6 +4328,8 @@ void   load_td_swt()
       case 66:    /* FX スイッチ (PHIDM NEO extension) */
       case 67:    /* FX スイッチ (PHIDM NEO extension) */
       case 68:    /* FX スイッチ (PHIDM NEO extension) */
+      case 69:    /* FX スイッチ: 効果音 (PHIDM NEO extension) */
+      case 70:    /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
   SKIP_SPACE(p);
   if (*p == '\"') {
     p++;
@@ -6282,7 +6286,7 @@ static int hall_parse_line(char *p, char *cat, char *uid, char *name, char *date
 /*----------------------------------
   DM演出 (FX) 拡張 (PHIDM NEO extension)
 
-  スイッチ動作 63〜68 / :A チェーン type 3 (本文 z) / Lua dm.fx.* の
+  スイッチ動作 63〜70 / :A チェーン type 3 (本文 z) / Lua dm.fx.* の
   共通送信部。ペイロード (kind から始まる文字列) を "#fx <payload>"
   行にして、対象キャラが MD_FX を申告している時だけ送る。
   世界データ由来の文字列を dmprintf の書式として渡すことは絶対に
@@ -6532,7 +6536,7 @@ int fx_send_payload(int n, const char *payload)
   return (1);
 }
 
-/* スイッチ動作 63〜68 の実行。引数は引用符文字列 1 つで、中身は
+/* スイッチ動作 63〜70 の実行。引数は引用符文字列 1 つで、中身は
    対応する #fx 行の引数部と同文。 */
 static void fx_switch_action(int n, int act, const char *arg)
 {
@@ -6579,6 +6583,14 @@ static void fx_switch_action(int n, int act, const char *arg)
     break;
   case 68:  /* 放射発光: "<dur>" */
     snprintf(buf, sizeof(buf), "glow %s", arg);
+    fx_send_payload(n, buf);
+    break;
+  case 69:  /* 効果音: "<name> [count interval]" (回数・間隔は任意) */
+    snprintf(buf, sizeof(buf), "se %s", arg);
+    fx_send_payload(n, buf);
+    break;
+  case 70:  /* BGM変更: "<name>" / "off" (エリア BGM へ戻す) */
+    snprintf(buf, sizeof(buf), "bgm %s", arg);
     fx_send_payload(n, buf);
     break;
   default:
@@ -7170,6 +7182,8 @@ int   load_switch(int n, int sx, int sy, int f)
       j = 1;      /* 職業・性別も踏んだときチェック (PHIDM NEO extension) */
     if (j == 92)
       j = 1;      /* ペットも踏んだときチェック (PHIDM NEO extension) */
+    if (j == 93 || j == 94)
+      j = 1;      /* プレイヤー専用/NPC専用も踏んだときチェック (PHIDM NEO extension) */
     if (j == 9)
       j = 4;      /* 置いたときチェック */
     if (j == 12 || j == 20)
@@ -7239,6 +7253,22 @@ int   load_switch(int n, int sx, int sy, int f)
       if (k == 2 && pet_active(n))
         continue;
       if (k != 0 && k != 1 && k != 2)
+        continue;
+      break;
+    case 93: /* プレイヤー専用プレート (PHIDM NEO extension) */
+      lpt += 2;   /* パラメータ (未使用、条件06と同形) */
+      /* 実接続のプレイヤーだけが対象。判定は条件25と同じ
+         (プレイヤースロット範囲内かつ CT_NORMAL)。タイプ00の
+         村人等の NPC は敵配列側にいるため、ここには来ない。 */
+      if (!(n < MAX_NTTYS && cd[n].type == CT_NORMAL))
+        continue;
+      break;
+    case 94: /* NPC専用プレート (PHIDM NEO extension) */
+      lpt += 2;   /* パラメータ (未使用、条件06と同形) */
+      /* 条件93の反転。敵配列側のキャラクタ (モンスター・村人・
+         召喚クリーチャー) だけが対象。ペットは独立したキャラ
+         ではないため、どちらの条件でも踏む側にはならない。 */
+      if (n < MAX_NTTYS && cd[n].type == CT_NORMAL)
         continue;
       break;
     case 1:     /* あるレベルに達した時 */
@@ -7697,6 +7727,12 @@ int   load_switch(int n, int sx, int sy, int f)
       break;
     case 68:    /* FX: 放射発光 (PHIDM NEO extension) */
       fx_switch_action(n, 68, swtd[cn][lpt++].dp);
+      break;
+    case 69:    /* FX: 効果音 (PHIDM NEO extension) */
+      fx_switch_action(n, 69, swtd[cn][lpt++].dp);
+      break;
+    case 70:    /* FX: BGM変更 (PHIDM NEO extension) */
+      fx_switch_action(n, 70, swtd[cn][lpt++].dp);
       break;
     case 16:         /* 特殊範囲メッセージ added by Qajin 20000102 */
       switch (swtd[cn][lpt++].di) {
@@ -9189,6 +9225,8 @@ void   str_gc()
   case 11:    /* あるレベルに達していない時 */
   case 16:    /* 無言プレート */
   case 25:  /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
+  case 93:  /* プレイヤー専用プレート (PHIDM NEO extension) */
+  case 94:  /* NPC専用プレート (PHIDM NEO extension) */
     j += 2;
     break;
   case 3:   /* 特定のメッセージを話した時 */
@@ -9258,6 +9296,8 @@ void   str_gc()
   case 66:  /* FX スイッチ (PHIDM NEO extension) */
   case 67:  /* FX スイッチ (PHIDM NEO extension) */
   case 68:  /* FX スイッチ (PHIDM NEO extension) */
+  case 69:  /* FX スイッチ: 効果音 (PHIDM NEO extension) */
+  case 70:  /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
     }

@@ -827,6 +827,37 @@ static int l_fx_glow(lua_State *L)
   return 1;
 }
 
+static int l_fx_se(lua_State *L)
+{
+  const char *name = luaL_checkstring(L, 1);
+  long count = (long) luaL_optinteger(L, 2, 1);
+  long interval = (long) luaL_optinteger(L, 3, 1000);
+  char buf[256];
+  int ok = 0;
+  if (cls_cur >= 0) {
+    if (count > 1)
+      snprintf(buf, sizeof(buf), "se %s %ld %ld", name, count, interval);
+    else
+      snprintf(buf, sizeof(buf), "se %s", name);
+    ok = fx_send_payload(cls_cur, buf);
+  }
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int l_fx_bgm(lua_State *L)
+{
+  const char *name = luaL_checkstring(L, 1);
+  char buf[256];
+  int ok = 0;
+  if (cls_cur >= 0) {
+    snprintf(buf, sizeof(buf), "bgm %s", name);
+    ok = fx_send_payload(cls_cur, buf);
+  }
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
 static const luaL_Reg fxlib[] = {
   {"text", l_fx_text},
   {"textoff", l_fx_textoff},
@@ -835,6 +866,8 @@ static const luaL_Reg fxlib[] = {
   {"img", l_fx_img},
   {"shake", l_fx_shake},
   {"glow", l_fx_glow},
+  {"se", l_fx_se},
+  {"bgm", l_fx_bgm},
   {nullptr, nullptr}
 };
 
