@@ -5751,7 +5751,7 @@ void   load_gate(int n, int gn)
 {
   std::array<char, 256> wbuf;
   char   *pb;
-  std::array<char, 32> nm;
+  std::array<char, 64> nm;
   /* land は CPYSTR の宛先のため C 配列のまま */
   char   land[32];
   int    x, y;
@@ -5806,7 +5806,7 @@ void   load_gate(int n, int gn)
   return;
       }
       pb = gatedata[cn][6].dp;
-      loadstr(nm.data(), &pb, ' ', 32);/* ip */
+      loadstr(nm.data(), &pb, ' ', 64);/* ip */
       if(!export_item_check(n, cd[n].x, cd[n].y, cd[n].str, nm.data(), 'G'))
   return;
       SKIP_SPACE(pb);
@@ -5919,7 +5919,8 @@ int    get_gate(char *p, int f, int n)
   FILE  *rfp, *wfp;
   /* buf は CPYSTR の宛先のため C 配列のまま */
   char   buf[256];
-  std::array<char, 32> nm, nm1, nm2;
+  std::array<char, 64> nm;
+  std::array<char, 32> nm1, nm2;
   char   *t;
   std::array<char, 32> password;
   int    x, y, xx, yy, xxx, yyy, i;
@@ -5932,7 +5933,7 @@ int    get_gate(char *p, int f, int n)
   SKIP_SPACE(t);
   loadstr(nm1.data(), &t, DSPACE, 32); /* land name */
   SKIP_SPACE(t);
-  loadstr(nm.data(), &t, ' ', 32); /* ip address */
+  loadstr(nm.data(), &t, ' ', 64); /* ip address */
   SKIP_SPACE(t);
   i = std::atoi(t);      /* port */
   if (i <= 0)
@@ -6105,7 +6106,7 @@ void   put_gaten(int n, int f)
     if (*p == '-')
       continue;
     SKIP_SPACE(p);
-    loadstr(nm.data(), &p, ' ', 32);
+    loadstr(nm.data(), &p, ' ', 256);
     i = std::atoi(p);
     if (i <= 0)
       i = SERV_TCP_PORT;
@@ -6178,7 +6179,7 @@ void   put_gate(int f)
     SKIP_SPACE(p);
     if (*p == '-')
       continue;
-    loadstr(nm.data(), &p, ' ', 32);
+    loadstr(nm.data(), &p, ' ', 64);
     SKIP_SPACE(p);
     i = std::atoi(p);
     if (i <= 0)
@@ -6241,7 +6242,7 @@ void   send_down()
     p = rbuf.data() + 19;
     loadstr(nm1.data(), &p, DSPACE, 32); /* 世界名称 */
     SKIP_SPACE(p);
-    loadstr(nm.data(), &p, ' ', 32); /* IP アドレス */
+    loadstr(nm.data(), &p, ' ', 64); /* IP アドレス */
     if (nm[0] == '-')
       continue;
     SKIP_SPACE(p);

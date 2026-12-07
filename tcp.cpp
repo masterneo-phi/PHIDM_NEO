@@ -476,7 +476,15 @@ int    connect_server(char *addr, int port){
   SOCKET fd;
   if ((n = new_client_id()) < 0) return -1;
   saddr.sin_family = AF_INET;
-  if ((saddr.sin_addr.s_addr = inet_addr(addr)) == INADDR_NONE) return -1;
+  if ((saddr.sin_addr.s_addr = inet_addr(addr)) == INADDR_NONE) {
+    /* IP アドレスでなければドメイン名として解決する (phi.td の
+     * ゲート宛先にドメイン名を書けるように)。解決できなければ
+     * 従来どおり失敗として扱う。 */
+    struct hostent *he = gethostbyname(addr);
+    if (he == nullptr || he->h_addrtype != AF_INET || he->h_addr_list[0] == nullptr)
+      return -1;
+    std::memcpy(&saddr.sin_addr, he->h_addr_list[0], sizeof(saddr.sin_addr));
+  }
   saddr.sin_port = htons(port);
   if (!IS_VALID_SOCKET(fd = socket(AF_INET, SOCK_STREAM, 0))) return -1;
 #ifdef __USE_W32_SOCKETS
