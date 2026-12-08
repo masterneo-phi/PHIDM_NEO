@@ -880,7 +880,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       continue;
     if (!wildcmp(gatedata[cn][4].dp, name)) /* ランド名チェック */
       continue;
-    if (!wildcmp(gatedata[cn][5].dp, ip)) /* IP チェック */
+    if (!wildcmp(gatedata[cn][5].dp, ip) && !host_ip_match(gatedata[cn][5].dp, ip)) /* IP チェック (素のドメイン名は解決して照合) */
       continue;
     /* とりあえずポート無視 */
 
@@ -1020,7 +1020,7 @@ char  *select_password(char *name, char *ip)
       continue;
     if (!wildcmp(gatedata[cn][4].dp, name)) /* ランド名チェック */
       continue;
-    if (!wildcmp(gatedata[cn][5].dp, ip)) /* IP チェック */
+    if (!wildcmp(gatedata[cn][5].dp, ip) && !host_ip_match(gatedata[cn][5].dp, ip)) /* IP チェック (素のドメイン名は解決して照合) */
       continue;
     p = gatedata[cn][6].dp;
     break;
