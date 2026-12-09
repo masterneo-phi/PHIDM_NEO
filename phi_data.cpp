@@ -867,6 +867,12 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
   int    i, cn;
   std::array<char, 256> buf;
 
+  if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+    snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
+      ,*x, *y, authority, name, ip);
+    log_print(buf.data());
+    return (0);   /* 座標が範囲外なので却下 */
+  }
   i = 0;
   for (cn = 0; cn < gatemax; cn++) {
     if (gatedata[cn] == nullptr)
@@ -889,6 +895,12 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       *x = gatedata[cn][1].di;  /* 指定座標にシフト */
     if (gatedata[cn][2].di != 0)
       *y = gatedata[cn][2].di;  /* 指定座標にシフト */
+    if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+      snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
+        ,*x, *y, authority, name, ip);
+      log_print(buf.data());
+      return (0);   /* 座標が範囲外なので却下 */
+    }
       if ((fld[map[*y][*x].area].flag) & FF_GATE) {
   snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
     ,*x, *y, authority, name, ip);
@@ -9225,9 +9237,23 @@ void   str_gc()
   case 6:   /* 無言プレート */
   case 11:    /* あるレベルに達していない時 */
   case 16:    /* 無言プレート */
-  case 25:  /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
   case 93:  /* プレイヤー専用プレート (PHIDM NEO extension) */
   case 94:  /* NPC専用プレート (PHIDM NEO extension) */
+    j += 2;
+    break;
+  case 25:  /* HP/MP 境界チェック (ADD スイッチデータ追加 2005/12/29 Savarl.F):
+               レベル条件 (種類・条件式・値) + ステータス条件
+               (種別・条件式・チェック値) の複合で、パラメータは 6 個。
+               ステータス種別 2/3 では変動量下限がもう 1 個続く */
+    j += 6;
+    if (swtd[i][j - 3].di >= 2)
+      j += 1;
+    break;
+  case 91:  /* 実時間 (PHIDM NEO extension) */
+    j += 4;
+    break;
+  case 80:  /* 職業・性別 (PHIDM NEO extension) */
+  case 92:  /* ペット (PHIDM NEO extension) */
     j += 2;
     break;
   case 3:   /* 特定のメッセージを話した時 */
@@ -9282,7 +9308,6 @@ void   str_gc()
   case 90:  /* ログ */
   case 11:  /* 広範囲地形変化 added 20000102 */
   case 7:   /* クリーチャー発生スイッチ */
-  case 14:
   case 15:  /* added by Qajin 19991224 */
   case 21: /* オブジェクト移動 */
   case 22: /* オブジェクト非表示 */
@@ -9304,6 +9329,7 @@ void   str_gc()
     }
     break;
   case 4:   /* アイテム出現 */
+  case 14:  /* アイテム出現 (動作4と同形。拡張データもマークする) */
   case 44:   /* add for キャラ位置アイテム出現　by NEO 2005/01/08　*/
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
