@@ -9370,7 +9370,10 @@ void   str_gc()
 
   /* add for quick message search 20030501 */
   for(i=0;i<msgn;i++) {
-    if(msgd[i].type == 0 || msgd[i].type == 3) {
+    if(msgd[i].type == 0 || msgd[i].type == 3
+      || msgd[i].type == 4 || msgd[i].type == 5) {
+      /* type 4/5 は :A 拡張 (y=Yes/No, s=選択肢) で data.mesg に文字列を持つので、
+         マークしないと str_gc のたびに解放されて表示時に宙ぶらりんになる */
       if ((dp = msgd[i].data.mesg) != nullptr) {
         findstrdata(dp)->c = -1;
       }
