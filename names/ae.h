@@ -5,7 +5,7 @@ static	char	ae_name[100][16]=
 	"Berserk","Silence","Drain","Robbery","Mental",
 	"Energy","Holy","Chaos","Blind","Knock back",
 	"Random", "Badstatus", "Rick killer", "Special", "Special",
-	"Saga", "Saga", "Saga", "Saga", "Dragon killer",
+	"DemonSaga", "DragonSaga", "ElementSaga", "GodSaga", "Dragon killer",
 	"God killer", "Element killer", "Demon killer", "Special", "Special",
 	"", "", "", "", "",
 	"", "", "", "", "",

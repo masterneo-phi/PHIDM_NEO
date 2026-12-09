@@ -1204,10 +1204,10 @@ char *special_com[16][13] =
 {
   {"AFBLRRL", "AFBRLLR", "AFBFB", "AFB", "AF", "", "", "", "", "", "", "", ""},
   {"AFBrlFBlr", "AFBlrFBrl", "Alrrllr", "Arllrrl", "AFFFF", "Alrrl", "Arllr", "AFF", "Alr", "Arl", "AF", "Al", "Ar"},
-  {"Allll", "Arrrr", "All", "Arr", "Al", "Ar", "", "", "", "", "", "", ""},
+  {"", "", "", "", "", "", "", "", "", "", "", "", ""}, /* changed for Kuzu by NEO 20050508 */
   {"AFBFB", "AFB", "AF", "", "", "", "", "", "", "", "", "", ""},
   {"AFFFF", "AFF", "AF", "", "", "", "", "", "", "", "", "", ""},
-  {"AFFFF", "Allll", "Arrrr", "AFF", "All", "Arr", "AF", "Al", "Ar", "", "", "", ""},
+  {"", "", "", "", "", "", "", "", "", "", "", "", ""}, /* changed for Kuzu by NEO 20050508 */
   {"Allll", "Arrrr", "All", "Arr", "Al", "Ar", "", "", "", "", "", "", ""},
   {"Alrrllr", "Arllrrl", "Alrrl", "Arllr", "Alr", "Arl", "", "", "", "", "", "", ""},
   {"AFFFF", "AFF", "AF", "", "", "", "", "", "", "", "", "", ""},
@@ -1231,15 +1231,13 @@ constexpr std::array<std::array<const char *, 13>, 16> kSpecialAt =
   {"9-headed dragon crush", "9-headed dragon crush", "Sigma slash", "Sigma slash", "Omega blast",
   "Z-slash", "Z-slash", "Buster charge", "Double slash", "Double slash", "Head crush", "Side slash", "Side slash"},
   /* Blade */
-  {"Full moon slash", "Full moon slash", "Crescent slash", "Crescent slash",
-  "Side slash", "Side slash", "", "", "", "", "", "", ""},
+  {"", "", "", "", "", "", "", "", "", "", "", "", ""}, /* changed for Kuzu by NEO 20050508 */
   /* Rapier */
   {"Lightning thrust", "Sonic thrust", "Hard thrust", "", "", "", "", "", "", "", "", "", ""},
   /* Spear */
   {"Meteo strike", "Thruster charge", "Hard thrust", "", "", "", "", "", "", "", "", "", ""},
   /* Axe */
-  {"Omega blast", "Berserker brandish", "Berserker brandish", "Buster charge",
-  "Rolling crush", "Rolling crush", "Head crush", "Arm crush", "Arm crush", "", "", "", ""},
+  {"", "", "", "", "", "", "", "", "", "", "", "", ""}, /* changed for Kuzu by NEO 20050508 */
   /* Hammer */
   {"Berserker brandish", "Berserker brandish", "Rolling crush", "Rolling crush",
   "Arm crush", "Arm crush", "", "", "", "", "", "", ""},
@@ -1450,11 +1448,11 @@ int speed_degrade(ItemData *id)
   case IT_WEAPON:
     id->wp--;
     if (id->ATP > 0)
-      id->ATP = id->ATP * 15 / 16;
+      id->ATP = id->ATP * 7 / 8; /* changed for Kuzu by NEO 20050508 */
     if (id->ATP <= 0)
       id->ATP = 1;
     if (id->ER > 0)
-      id->ER  = id->ER * 7 / 8;
+      id->ER  = id->ER * 15 / 16; /* changed for Kuzu by NEO 20050508 */
     break;
   case IT_FOOD:
     id->wp--;

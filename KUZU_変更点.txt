@@ -1,0 +1,55 @@
+PHIDM NEO v2.5.1 KUZU ppoi 版 (kuzu 移植)
+================================================
+
+■ 由来
+
+rel5g_kuzu_ppoi (Tofup Server Edition v6.5g をベースに、
+NEO が 2005/05/08 に Kuzu 向けに入れた変更) を
+PHIDM NEO v2.5.1 へ移植した改造版です。
+変更箇所は原典の「changed for Kuzu by NEO 20050508」の
+印で切り分けました。
+
+■ 変更点
+
+1. ブレードと斧の技を無効化 (phi_attack.cpp)
+   - 技コマンド表 (special_com) と技名表の、ブレードと
+     斧の行を全て空にしました。この 2 武器種では技が
+     一切発生しません。
+
+2. 武器の欠け劣化の配分入替 (phi_attack.cpp、
+   speed_degrade の IT_WEAPON 分岐)
+   - ATP の減衰: ×15/16 → ×7/8
+     (欠けるたびに攻撃力が大きく落ちる)
+   - ER の減衰: ×7/8 → ×15/16
+     (ER は減りにくくなる)
+   - 効くのは speed degrade 設定が有効な世界です。
+     通常の degrade 分岐は変更していません。
+
+3. 属性名の差し替え (names/ae.h)
+   - "Saga" ×4 を DemonSaga / DragonSaga /
+     ElementSaga / GodSaga に変更。
+   - 原典では差し替え用の ae.h がトップに置かれて
+     いましたが、phi_name.h は #include_next で
+     names/ae.h を読むため、そのままでは効いて
+     いなかった疑いがあります。本移植では実際に
+     読まれる names/ae.h へ入れたので有効です。
+
+4. バナー表示に改造版の印を追加
+   (dm_msg_jp.h / dm_msg_en.h)
+   - /*color=blue*/'KUZU ppoi'/*.*/ と表示されます。
+   - バージョン表記 (%ver) 自体は v2.5.1 のままです。
+
+■ 対象外にしたもの
+
+- tcp.h の MAX_CLIENT 100 と phi_magic.c の差分は
+  NEO 側の既存変更で、kuzu の変更ではありません。
+- configure.sh の差分はサンプル phi.td の接続先
+  設定のみです。
+
+■ ビルドと検証
+
+- ビルドは通常の PHIDM NEO と同じ手順です
+  (configure.sh で生成した Makefile、g++46 互換)。
+- 同梱の bin/phi_dm は Linux での検証ビルドです。
+- 検証済み: ビルド成功、テスト世界の起動エラー 0 件、
+  ログイン確認。
