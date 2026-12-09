@@ -436,7 +436,7 @@ void attack_to(int as, int ds)
 #else
 
 #ifdef NO_SKILL
-  dmg = dmg * (100 + special * (tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2))) / 100; /* 剣(5倍),ブレード(等倍),その他(2倍)の技効果を加算 */
+  dmg = dmg * (100 + special * (tp == WT_FANG ? 3 : (otp == WT_FIST ? 5 : 2))) / 150; /* Rogue&Gifu 技強化: 基本ダメージを低減し技の評価を調整 (牙3倍,拳5倍,その他2倍, 分母150) */
 #else
   /* change for weapon skill 20020501 */
   dmg *= (100 + special * ((tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2)) * ((5000.0 + skill_o)/10000.0))) / 100;
@@ -532,9 +532,9 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
 #else
 
 #ifdef NO_SKILL
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) )
+  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (5+special/20) : (5*(20+special/2)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) )
 #else
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )
+  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (5+special/20) : (5*(20+special/2)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )
 #endif
 
 #endif
@@ -1202,17 +1202,28 @@ void   guard_self(int n)
    参照するため、型 (char * の配列) は変えない。 */
 char *special_com[16][13] =
 {
-  {"AFBLRRL", "AFBRLLR", "AFBFB", "AFB", "AF", "", "", "", "", "", "", "", ""},
+  /* Knucle */
+  {"AFFlrLRAB", "AFBLRRL", "AFBRLLR", "AFAAAB", "AFAAA", "AbBF", "AbFF", "AFB", "AFF", "AF", "", "", ""},
+  /* Sword */
+  {"AFBRLFBLRb", "AFBrlFBlr", "AFBlrFBrl", "Alrrllr", "Arllrrl", "AFAAA", "Alrrl", "Arllr", "AFF", "Alr", "Arl", "Al", "Ar"},
+  /* Blade */
+  {"AlrllrrFAA", "Alrlllrrr", "ArlrlFFBB", "Allllll", "Arrrrrr", "Allll", "Arrrr", "Alll", "Arrr", "All", "Arr", "AFAAA", "AF"},
+  /* Rapier */
+  {"ArrrrllllF", "AFBFBFBFB", "AFBFBFFB", "AFBFBA", "AFBAFB", "AFAAA", "AFBFB", "AFBF", "AF", "", "", "", ""},
+  /* Spear */
+  {"AFFBFBFBFF", "AFBFBBFFF", "AFrrrr", "AFllll", "AFAAA", "AFBF", "Alll", "Arrr", "AFFF", "AF", "", "", ""},
+  /* Axe */
+  {"Arrrrllll", "Allllrrrr", "AFFFFAAA", "Allll", "Arrrr", "AFFFF", "Allrr", "Arrll", "AFA", "All", "Arr", "", ""},
+  /* Hammer */
+  {"AFRrlLlrR", "AFllllll", "Alrrrrr", "AFAAA", "Arrrr", "Allll", "Arr", "All", "", "", "", "", ""},
+  /* Whip */
+  {"Abbllbrrb", "AlrrlFlr", "ArllrFrl", "Alrrllr", "Arllrrl", "Alrrl", "Arllr", "Alr", "Arl", "", "", "", ""},
+  /* Fang */
+  {"AbbFLRRRL", "AFBLRRL", "AFBRLLR", "AFAAAB", "AFAAA", "AbBF", "AbFF", "AFB", "AFF", "AF", "", "", ""},
+  /* Wide */
   {"AFBrlFBlr", "AFBlrFBrl", "Alrrllr", "Arllrrl", "AFFFF", "Alrrl", "Arllr", "AFF", "Alr", "Arl", "AF", "Al", "Ar"},
-  {"Allll", "Arrrr", "All", "Arr", "Al", "Ar", "", "", "", "", "", "", ""},
-  {"AFBFB", "AFB", "AF", "", "", "", "", "", "", "", "", "", ""},
-  {"AFFFF", "AFF", "AF", "", "", "", "", "", "", "", "", "", ""},
-  {"AFFFF", "Allll", "Arrrr", "AFF", "All", "Arr", "AF", "Al", "Ar", "", "", "", ""},
-  {"Allll", "Arrrr", "All", "Arr", "Al", "Ar", "", "", "", "", "", "", ""},
-  {"Alrrllr", "Arllrrl", "Alrrl", "Arllr", "Alr", "Arl", "", "", "", "", "", "", ""},
-  {"AFFFF", "AFF", "AF", "", "", "", "", "", "", "", "", "", ""},
-  {"AFLRRL", "AFRLLR", "", "", "", "", "", "", "", "", "", "", ""},
-  {"AFLBR", "AFRBL", "Arrrr", "Allll", "", "", "", "", "", "", "", "", ""},
+  /* Around */
+  {"AFrrrrrrrr", "AFrrrrrrrr", "Allllllll", "Arrrrrrrr", "Allll", "Arrrr", "All", "Arr", "Al", "Ar", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
@@ -1225,33 +1236,28 @@ namespace {
 /* 技の表示名。special_com と同じ並びで、spat_check() が使う。 */
 constexpr std::array<std::array<const char *, 13>, 16> kSpecialAt =
 {{
-  /* Knocle */
-  {"Illusion flush", "Illusion flush", "Double Impact smash", "Impact smash", "Straight smash", "", "", "", "", "", ""},
+  /* Knucle */
+  {"/*color=red*//*style=bold*/奥義･裏八拾八式･神影/*.*/", "/*color=red*//*style=bold*/禁千弐百拾弐式･八稚女/*.*/", "/*color=red*//*style=bold*/禁千弐百拾弐式･裏八稚女/*.*/", "/*color=red*/真・掌破/*.*/", "/*color=red*/真・槌/*.*/", "/*color=red*/裏掌破/*.*/", "/*color=red*/裏槌/*.*/", "掌破", "追槌", "槌", "", "", ""},
   /* Sword */
-  {"9-headed dragon crush", "9-headed dragon crush", "Sigma slash", "Sigma slash", "Omega blast",
-  "Z-slash", "Z-slash", "Buster charge", "Double slash", "Double slash", "Head crush", "Side slash", "Side slash"},
+  {"/*style=bold*//*color=+hp*/奥義･龍舞三段斬/*.*/", "/*style=bold*//*color=+hp*/九頭竜閃/*.*/", "/*style=bold*//*color=+hp*/九頭龍閃/*.*/", "/*color=+hp*/鬼焔/*.*/", "/*color=+hp*/裏焔/*.*/", "/*color=+hp*/烈光/*.*/", "/*color=+hp*/牙突/*.*/", "/*color=+hp*/裏牙突/*.*/", "/*color=+hp*/烈閃/*.*/", "/*color=+hp*/双竜/*.*/", "/*color=+hp*/双竜/*.*/", "閃", "閃"},
   /* Blade */
-  {"Full moon slash", "Full moon slash", "Crescent slash", "Crescent slash",
-  "Side slash", "Side slash", "", "", "", "", "", "", ""},
+  {"/*style=bold*//*color=cyan*/奥義･神天翔龍閃/*.*/", "/*style=bold*//*color=cyan*/天翔龍閃/*.*/", "/*style=bold*//*color=cyan*/神技龍閃/*.*/", "/*color=cyan*/一の太刀/*.*/", "/*color=cyan*/一の太刀/*.*/", "/*color=cyan*/月陰/*.*/", "/*color=cyan*/月陰/*.*/", "/*color=cyan*/夢想/*.*/", "/*color=cyan*/夢想/*.*/", "右閃", "左閃", "/*color=cyan*/烈閃/*.*/", "斬"},
   /* Rapier */
-  {"Lightning thrust", "Sonic thrust", "Hard thrust", "", "", "", "", "", "", "", "", "", ""},
+  {"/*color=magenta*//*style=bold*/奥義･羅刹･紫陽花/*.*/", "/*color=magenta*//*style=bold*/桜吹雪/*.*/", "/*color=magenta*/四方縛・陰/*.*/", "/*color=magenta*/四方縛・陽/*.*/", "/*color=magenta*/烈炎/*.*/", "/*color=magenta*/居合/*.*/", "/*color=magenta*/縛/*.*/", "/*color=magenta*/穿/*.*/", "閃", "", "", "", ""},
   /* Spear */
-  {"Meteo strike", "Thruster charge", "Hard thrust", "", "", "", "", "", "", "", "", "", ""},
+  {"/*color=red*//*style=bold*/奥義･禁技･時空滅殺衝/*.*/", "/*color=blue*//*style=bold*/尖衝・蛟/*.*/", "/*color=blue*/纏衝・新月/*.*/", "/*color=blue*/纏衝・満月/*.*/", "/*color=blue*/尖衝・イズナ/*.*/", "/*color=blue*/朧車･突/*.*/", "/*color=blue*/左風車/*.*/", "/*color=blue*/右風車/*.*/", "/*color=blue*/三段突/*.*/", "突", "", "", ""},
   /* Axe */
-  {"Omega blast", "Berserker brandish", "Berserker brandish", "Buster charge",
-  "Rolling crush", "Rolling crush", "Head crush", "Arm crush", "Arm crush", "", "", "", ""},
+  {"/*color=+hp*//*style=bold*/奥義・大地烈・滅/*.*/", "/*color=+hp*//*style=bold*/奥義・大地烈・殺/*.*/", "/*color=+hp*/地烈破断/*.*/", "/*color=+hp*/地烈/*.*/", "/*color=+hp*/裏地烈/*.*/", "/*color=+hp*/死閃", "/*color=+hp*/頚椎殺/*.*/", "/*color=+hp*/裏頚椎殺/*.*/", "/*color=+hp*/不動/*.*/", "断", "断", "", ""},
   /* Hammer */
-  {"Berserker brandish", "Berserker brandish", "Rolling crush", "Rolling crush",
-  "Arm crush", "Arm crush", "", "", "", "", "", "", ""},
+  {"/*color=+hp*//*style=bold*/奥義・猛撃槌/*.*/", "/*color=red*//*style=bold*/爆裂槌撃/*.*/", "/*color=red*//*style=bold*/完全破壊/*.*/", "/*color=red*//*size=large*/ホームラン/*.*/", "/*color=red*/破砕/*.*/", "/*color=red*/裏破砕/*.*/", "砕", "砕", "", "", "", "", ""},
   /* Whip */
-  {"Avalanche rush", "Avalanche rush", "Snake shot", "Snake shot",
-  "Wave shot", "Wave shot", "", "", "", "", "", "", ""},
+  {"/*style=bold*/奥義･裏女王鞭・/*color=magenta*/愛縛/*.*/", "/*style=bold*/女王鞭・/*color=magenta*/淫/*.*/", "/*style=bold*/女王鞭・/*color=magenta*/惑/*.*/", "/*color=magenta*/女王鞭/*.*/", "/*color=magenta*/女王鞭/*.*/", "/*color=magenta*/緊縛/*.*/", "/*color=magenta*/絞首/*.*/", "教鞭", "強鞭", "", "", "", ""},
   /* Fang */
-  {"Fang crush", "Crusher fang", "Dragon fang", "", "", "", "", "", "", "", "", "", ""},
+  {"/*color=cyan*//*style=bold*/奥義･飛翔竜穿牙/*.*/", "/*color=cyan*//*style=bold*/絶・天狼抜刀牙/*.*/", "/*color=cyan*//*style=bold*/絶・天狼抜刀牙/*.*/", "/*color=cyan*/真 天狼牙/*.*/", "/*color=cyan*/真 天狼爪/*.*/", "/*color=cyan*/闇狼牙/*.*/", "/*color=cyan*/闇狼爪/*.*/", "/*color=cyan*/天狼牙/*.*/", "/*color=cyan*/天狼爪/*.*/", "鋭牙", "", "", ""},
   /* Wide */
-  {"Trihorn", "Trihorn", "", "", "", "", "", "", "", "", "", "", ""},
+  {"/*style=bold*//*color=red*/火産霊神/*.*/", "/*style=bold*//*color=red*/火産霊神/*.*/", "/*color=red*/神速の一閃/*.*/", "/*color=red*/神速の一閃/*.*/", "/*color=red*/烈光/*.*/", "/*color=red*/牙突/*.*/", "/*color=red*/牙突/*.*/", "/*color=red*/烈閃/*.*/", "/*color=red*/双竜/*.*/", "/*color=red*/双竜/*.*/", "旋風", "閃", "閃"},
   /* Around */
-  {"Typhoon", "Typhoon", "Tornado", "Tornado", "", "", "", "", "", "", "", "", ""},
+  {"/*style=bold*//*color=blue*/回転剣舞/*.*/", "/*style=bold*//*color=blue*/回転剣舞/*.*/", "/*color=blue*/神速の一閃/*.*/", "/*color=blue*/神速の一閃/*.*/", "/*color=blue*/月陰/*.*/", "/*color=blue*/月陰/*.*/", "/*color=blue*/夢想/*.*/", "/*color=blue*/夢想/*.*/", "閃", "閃", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
   {"", "", "", "", "", "", "", "", "", "", "", "", ""},
@@ -1291,7 +1297,13 @@ int spat_check(char *com, int tp, char *str, int len, int skill)
 #endif
     {
       strlcpy(str, kSpecialAt[tp][i],len);
-      dr = std::strlen(special_com[tp][i]) * 10;
+      dr = std::strlen(special_com[tp][i]) * 25; /* Rogue: 技の効果を10→25に変更 (Gifu数値) */
+      /* 2003/01/09 Rogue 複雑な技はお徳: コマンドの文字が変わるたびに +15 */
+      for (j = 2; j < (int)std::strlen(special_com[tp][i]); j++) {
+        if (special_com[tp][i][j-1] != special_com[tp][i][j]) {
+          dr += 15;
+        }
+      }
       break;
     }
   return (dr);
