@@ -4007,7 +4007,7 @@ int    command_analyze(int n, char *com)
   char   buf2[20];
   std::array<char, 32> bufa;
   std::array<char, 256> bufb; /* Add for メールシステム by NEO 2008/05/02 */
-  std::array<char, 16> crgr; /* Add for キャラグラ設定 by NEO */
+  std::array<char, 256> crgr; /* Add for キャラグラ設定 by NEO (長さチェック (17文字未満) を効かせるため受信側で切り捨てない大きさにする) */
   int    x, y;
   int    i, j, k, l;
   int    tlv;
@@ -4123,7 +4123,7 @@ int    command_analyze(int n, char *com)
   } else if(!std::strncmp(com, "setcg ", 6)) { /* setcg追加 by NEO 20050316 */
     SKIP_TO_SPACE(com);
     SKIP_SPACE(com);
-    sscanf(com, "%s", crgr.data());
+    sscanf(com, "%255s", crgr.data());
 	if (TOTAL_LEVEL > 1999) {  /* キャラグラ設定条件を変更 cd[n].exp→TOTAL_LEVEL 2008/04/05 */
 		if (twobyte_check(crgr.data()) ==0 || std::strcmp(crgr.data(),"__") == 0 || std::strstr(crgr.data(),"\\") != nullptr || std::strstr(crgr.data(),":") != nullptr || std::strstr(crgr.data(),"%") != nullptr) {
        dmprintf(n, 0, buf, sizeof(buf),DMM_CG_ERR_NOUSE);
@@ -4140,7 +4140,7 @@ int    command_analyze(int n, char *com)
 	} else if(!std::strncmp(com, "sendmail ", 9)) { /* メール書き込みコマンド */
 	SKIP_TO_SPACE(com);
 	SKIP_SPACE(com);
-	sscanf(com, "%s", buf);
+	sscanf(com, "%255s", buf);
 
 	j = std::strlen(buf);
 	
