@@ -683,8 +683,8 @@ void   load_mesg(int n)
             check_write(n, message.data());
           }
           check_write(n, "#list\n");
-          check_write(n, "[ 1] はい\n");
-          check_write(n, "[ 2] いいえ\n");
+          check_write(n, (char *)(opt_lang_en ? "[ 1] Yes\n" : "[ 1] はい\n"));
+          check_write(n, (char *)(opt_lang_en ? "[ 2] No\n" : "[ 2] いいえ\n"));
           check_write(n, "#end-list\n");
           cd[n].anmf = msgd[i].orgn;
           cd[n].anmt = 0;
@@ -867,7 +867,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
   int    i, cn;
   std::array<char, 256> buf;
 
-  if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+  if (*x < 0 || *x >= world_w || *y < 0 || *y >= world_h) {
     snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
       ,*x, *y, authority, name, ip);
     log_print(buf.data());
@@ -895,7 +895,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       *x = gatedata[cn][1].di;  /* 指定座標にシフト */
     if (gatedata[cn][2].di != 0)
       *y = gatedata[cn][2].di;  /* 指定座標にシフト */
-    if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+    if (*x < 0 || *x >= world_w || *y < 0 || *y >= world_h) {
       snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
         ,*x, *y, authority, name, ip);
       log_print(buf.data());
@@ -1232,7 +1232,7 @@ int    load_cd(int n, int fl)
         cd[n].formatA = findstr(cd[n].adr);
         cd[n].adr[0] = '\0';
       }
-      if (cd[n].x < 1 || cd[n].x >= MAX_X - 1 || cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
+      if (cd[n].x < 1 || cd[n].x >= world_w - 1 || cd[n].y < 1 || cd[n].y >= world_h - 1)
   cd[n].x = cd[n].y = 1;
       cd[n].by = cd[n].bx = -1;
       cd[n].ix = cd[n].x;
@@ -1735,7 +1735,7 @@ int    get_cd(int n, char *data, char *ip)
         cd[n].adr[0] = '\0';
     }
     cd[n].str[0] = '\0';
-    if (cd[n].x < 1 || cd[n].x >= MAX_X - 1 || cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
+    if (cd[n].x < 1 || cd[n].x >= world_w - 1 || cd[n].y < 1 || cd[n].y >= world_h - 1)
       cd[n].x = cd[n].y = 1;
     cd[n].by = cd[n].bx = -1;
     cd[n].ix = cd[n].x;
@@ -2754,7 +2754,7 @@ static int big_spawn_ok(int x, int y)
   for (i = 0; i < 4; i++) {
     xx = x + BIG_OFF[i][0];
     yy = y + BIG_OFF[i][1];
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       return (0);
     if (map[yy][xx].tip & (wall_for_beast | T_EWALL))
       return (0);
@@ -2844,8 +2844,8 @@ void   load_ed(int n)
   for (i = 0; i < 100; i++) { /* 発生位置の決定 */
     cd[n].x = frand(cd[n].d * 2 + 1) - cd[n].d + cd[n].ix;
     cd[n].y = frand(cd[n].d * 2 + 1) - cd[n].d + cd[n].iy;
-    if (cd[n].x >= 1 && cd[n].x < MAX_X - 1
-  && cd[n].y >= 1 && cd[n].y < MAX_Y - 1
+    if (cd[n].x >= 1 && cd[n].x < world_w - 1
+  && cd[n].y >= 1 && cd[n].y < world_h - 1
   && !(map[cd[n].y][cd[n].x].tip & (wall_for_beast | T_EWALL)) /* change for cureature barrier 20000621 */
   && (map[cd[n].y][cd[n].x].tip & TMASK) != T_BOX
   && (!chr_big(n) || big_spawn_ok(cd[n].x, cd[n].y))) {
@@ -3077,7 +3077,7 @@ void   load_id()
       gp = 0;
     }
     load_item(&id, p);
-    if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1) {
+    if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1) {
       /* 罠 保存 20010226 */
       map[y][x].tip |= (buf[1] == 'T'? T_TRAP : T_ITEM);
       additem(x, y, &id, (buf[1] == 'T' ? -1 : gp));
@@ -3133,8 +3133,8 @@ int    savef_id()
     log_print("DM> Can not write item data file [phi.id].\n");
     return (-1);
   }
-  for (x = 0; x < MAX_X; x++) {
-    for (y = 0; y < MAX_Y; y++) {
+  for (x = 0; x < world_w; x++) {
+    for (y = 0; y < world_h; y++) {
       ip = nullptr;
       for (;;) {
   ip = finditem(x, y, ip);
@@ -3336,6 +3336,31 @@ static int grid_max_line_cells(const char *fnm, int rowchars)
   return (maxc);
 }
 
+/* グリッド形式ファイルの、先頭から続くグリッド行の行数
+   (1 行が rowchars バイトの行が続く間) を返す。なければ -1。 */
+static int grid_row_count(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+  int n;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    len = (long) std::strlen(line.data());
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+      len--;
+    if (len != rowchars)
+      break;
+    n++;
+  }
+  std::fclose(fp);
+  return (n);
+}
+
 /* 既存ファイルが書き込み可能かを、追記オープンで確かめる
    (内容は変えない)。ファイルが無ければ 0 (問題なし) を返す。 */
 static int file_not_writable(const char *fnm)
@@ -3419,6 +3444,51 @@ static int count_ed_blocks()
   return (n);
 }
 
+/* 世界フォルダの phi.opt (キー=値テキスト) を読む。ファイルが無ければ
+   全て既定。将来キーを足せるよう、未知のキーは無視する。データの
+   読み込みより前に呼ぶこと。 */
+static void load_phi_opt()
+{
+  FILE *fp;
+  std::array<char, 256> line;
+  char *eq, *p, *end;
+
+  fp = std::fopen("phi.opt", "rb");
+  if (fp == nullptr)
+    return;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    char *key = line.data();
+    while (*key == ' ' || *key == '\t')
+      key++;
+    if (*key == '#')
+      continue;
+    eq = std::strchr(key, '=');
+    if (eq == nullptr)
+      continue;
+    end = eq;
+    while (end > key && (end[-1] == ' ' || end[-1] == '\t'))
+      end--;
+    *end = '\0';
+    p = eq + 1;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    end = p + std::strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' ||
+                        end[-1] == '\r' || end[-1] == '\n'))
+      *--end = '\0';
+    if (!std::strcmp(key, "noskill"))
+      opt_noskill = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "lang"))
+      /* lang=en だけ英語。それ以外 (jp・無効値) は日本語へ戻す。 */
+      opt_lang_en = (!std::strcmp(p, "en"));
+  }
+  std::fclose(fp);
+  if (opt_noskill)
+    log_print((char *) "phi.opt: noskill=1 (No Skill mode)");
+  if (opt_lang_en)
+    log_print((char *) "phi.opt: lang=en (English messages)");
+}
+
 /* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
    書き込みできないデータのまま起動して保存の段で止まったり
    しないように、データを読み込む前に確かめる。 */
@@ -3432,20 +3502,35 @@ void startup_data_check()
     "phi.sd", "phi.od", "phi.id", "phi.qst", "phi.pet"
   };
 
-  /* サイズ照合。phi.dd は保存で書き戻されるため、先頭行の幅が
-     ビルドの MAX_X と一致しなければ止める (幅の狭いファイルも、
-     広い側のセルにゴミが入ったまま保存されて壊れる)。 */
+  /* 世界のオプション (phi.opt) を、データの読み込みより前に読む */
+  load_phi_opt();
+
+  /* 世界の大きさの決定 (サイズフリー化試作)。phi.dd の先頭行の
+     幅とグリッド行数から world_w / world_h を決める。確保上限
+     (MAX_X / MAX_Y) を超える大きさの世界は、データを守るため
+     止める。phi.dd が無い新規世界では既定の 256x256 になる。 */
   c = grid_first_line_cells("phi.dd", 2);
-  if (c >= 0 && c != MAX_X) {
+  if (c == -2) {
+    data_check_stop("phi.dd has an irregular first line length.");
+  } else if (c > MAX_X) {
     snprintf(msg.data(), msg.size(),
-      "phi.dd width mismatch: file is %d cells wide but this DM is built for MAX_X=%d.",
+      "phi.dd width exceeds the capacity of this DM: file is %d cells wide but MAX_X=%d.",
       c, MAX_X);
     data_check_stop(msg.data());
-  } else if (c == -2) {
-    data_check_stop("phi.dd has an irregular first line length.");
+  } else if (c > 0) {
+    world_w = c;
+    n = grid_row_count("phi.dd", world_w * 2);
+    if (n > MAX_Y) {
+      snprintf(msg.data(), msg.size(),
+        "phi.dd height exceeds the capacity of this DM: file has %d rows but MAX_Y=%d.",
+        n, MAX_Y);
+      data_check_stop(msg.data());
+    } else if (n > 0) {
+      world_h = n;
+    }
   }
   /* phi.fd は行の不足や短い行を読み込み側が許容し、書き戻されも
-     しないので、ビルドの行幅より長い行がある場合だけ止める */
+     しないので、確保上限より長い行がある場合だけ止める */
   c = grid_max_line_cells("phi.fd",
 #ifdef AREA_SUB
       3);
@@ -3454,7 +3539,7 @@ void startup_data_check()
 #endif
   if (c > MAX_X) {
     snprintf(msg.data(), msg.size(),
-      "phi.fd width mismatch: file has %d cells wide lines but this DM is built for MAX_X=%d.",
+      "phi.fd width exceeds the capacity of this DM: file has %d cells wide lines but MAX_X=%d.",
       c, MAX_X);
     data_check_stop(msg.data());
   } else if (c == -2) {
@@ -3463,10 +3548,10 @@ void startup_data_check()
   /* phi.ddx は起動時には読まれない (拡張コマンドで適用される) ので、
      幅が合わない場合は警告だけにする */
   c = grid_first_line_cells("phi.ddx", 2);
-  if ((c >= 0 && c != MAX_X) || c == -2) {
+  if ((c >= 0 && c != world_w) || c == -2) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.ddx width mismatch: file does not match MAX_X=%d of this DM.",
-      MAX_X);
+      "Warning: phi.ddx width mismatch: file does not match the world width %d of this DM.",
+      world_w);
     data_check_warn(msg.data());
   }
 
@@ -3580,20 +3665,20 @@ void   load_fd()
   if ((fp = efopen("phi.fd", "rb")) == nullptr) {
     fprintf(stderr, "Warning: Can not find floor data file. [phi.fd]\n");
   } else
-  for (y = 0; y < MAX_Y; y++) { /* エリアデータ */
+  for (y = 0; y < world_h; y++) { /* エリアデータ */
     if (efgets(buf2.data(), buf2.size(), fp) == nullptr) {
       break;
     }
     p = buf2.data();
-    for (x = 0; x < MAX_X; x++) {
+    for (x = 0; x < world_w; x++) {
       map[y][x].area = (unsigned char) hexadecimal_load(2, &p);
 #ifdef AREA_SUB
       map[y][x].area_sub = (unsigned char) hexadecimal_load(1, &p);
 #endif
     }
   }
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++)
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++)
       ary[map[y][x].area] = -1;
   j = 0;
   for (i = 0; i < 256; i++) { /* エリア番号変換テーブル */
@@ -3604,8 +3689,8 @@ void   load_fd()
     }
   }
   flr_max = j;
-  for (y = 0; y < MAX_Y; y++) { /* エリア番号変換 */
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) { /* エリア番号変換 */
+    for (x = 0; x < world_w; x++) {
       map[y][x].area = (unsigned char) ary[map[y][x].area];
     }
   }
@@ -5074,23 +5159,23 @@ void   load_dd()
 
   if ((fp = efopen("phi.dd", "rb")) == nullptr)
     return;
-  for (y = 0; y < MAX_Y; y++) {
+  for (y = 0; y < world_h; y++) {
     if (efgets(buf2.data(), MAX_X * 2 + 2, fp) == nullptr)
       break;
     p = buf2.data();
-    for (x = 0; x < MAX_X; x++, p += 2) {
+    for (x = 0; x < world_w; x++, p += 2) {
       map[y][x].tip = set_dd(p);
       map[y][x].height = dd_height_of(p);
     }
   }
-  for (x = 0; x < MAX_X; x++)
-    map[0][x].tip = map[MAX_Y - 1][x].tip = (T_MWALL | T_ROOF);
-  for (y = 0; y < MAX_Y; y++)
-    map[y][0].tip = map[y][MAX_X - 1].tip = (T_MWALL | T_ROOF);
-  for (x = 0; x < MAX_X; x++)
-    map[0][x].height = map[MAX_Y - 1][x].height = 0;
-  for (y = 0; y < MAX_Y; y++)
-    map[y][0].height = map[y][MAX_X - 1].height = 0;
+  for (x = 0; x < world_w; x++)
+    map[0][x].tip = map[world_h - 1][x].tip = (T_MWALL | T_ROOF);
+  for (y = 0; y < world_h; y++)
+    map[y][0].tip = map[y][world_w - 1].tip = (T_MWALL | T_ROOF);
+  for (x = 0; x < world_w; x++)
+    map[0][x].height = map[world_h - 1][x].height = 0;
+  for (y = 0; y < world_h; y++)
+    map[y][0].height = map[y][world_w - 1].height = 0;
   while(1) {
     if (efgets(buf.data(), buf.size(), fp) == nullptr)
       break;
@@ -5099,7 +5184,7 @@ void   load_dd()
     p = buf.data()+2;
     x = decimal_load(3,&p);
     y = decimal_load(3,&p);
-    if (x >= 0 && x < MAX_X && y >= 0 && y < MAX_Y) {
+    if (x >= 0 && x < world_w && y >= 0 && y < world_h) {
       SKIP_SPACE(p);
       map[y][x].surface = (unsigned char)(set_dd(p) & TMASK);
       map[y][x].tip |= T_SURFACE;
@@ -5425,7 +5510,7 @@ void   load_dd()
     case 'G':
       x = decimal_load(3, &p);
       y = decimal_load(3, &p);
-      if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1) {
+      if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1) {
   map[y][x].tip &= TCLEAR;
   map[y][x].tip |= T_TGATE;
       }
@@ -5525,8 +5610,8 @@ void   remap_lock_and_board(int f)
   char  *p;
   int    i;
 
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
       map[y][x].tip &= ~T_MESSAGE;
       switch (map[y][x].tip & TMASK) {
       case T_LBOX:
@@ -5567,7 +5652,7 @@ void   remap_lock_and_board(int f)
     p = buf.data() + 2;
     x = decimal_load(3, &p);
     y = decimal_load(3, &p);
-    if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1)
+    if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1)
       switch (*(buf.data() + 1)) {
       case 'G':
   SKIP_SPACE(p);
@@ -5624,12 +5709,12 @@ void   extension_dd(int n)
 
   if ((fp = efopen("phi.ddx", "rb")) == nullptr)
     return;
-  for (y = 0; y < MAX_Y-1; y++) {
+  for (y = 0; y < world_h-1; y++) {
     if (efgets(buf2.data(), MAX_X * 2 + 2, fp) == nullptr)
       break;
     if(y == 0) continue;
     for (x = 0, p = buf2.data();
-   x < MAX_X-1 && *p!='\0' && *p!='\n' && *(p+1)!='\0' && *(p+1)!='\n';
+   x < world_w-1 && *p!='\0' && *p!='\n' && *(p+1)!='\0' && *(p+1)!='\n';
    x++, p += 2){
       if(x == 0) continue;
       if(fld[map[y][x].area].flag & FF_EXTENSION){
@@ -5651,7 +5736,7 @@ void   extension_dd(int n)
     p = buf.data()+2;
     x = decimal_load(3,&p);
     y = decimal_load(3,&p);
-    if (x >= 0 && x < MAX_X && y >= 0 && y < MAX_Y) {
+    if (x >= 0 && x < world_w && y >= 0 && y < world_h) {
       SKIP_SPACE(p);
       map[y][x].surface = (unsigned char)(set_dd(p) & TMASK);
       map[y][x].tip |= T_SURFACE;
@@ -5792,8 +5877,8 @@ int    save_dd()
 
   if ((fp = efopen("phi.dd", "wb")) == nullptr)
     return (1);
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0, p = buf.data(); x < MAX_X; x++, p += 2) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0, p = buf.data(); x < world_w; x++, p += 2) {
       switch (map[y][x].tip & TMASK) {
       default:
   *p = ' ';
@@ -5907,8 +5992,8 @@ int    save_dd()
     *p = 0;
     fputs(buf.data(), fp);
   }
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0; x < world_w; x++) {
       if (map[y][x].tip & T_SURFACE) {
         snprintf(buf2.data(),buf2.size(),":T %03d %03d   \n",x,y);
         p = buf2.data()+11;
@@ -7955,7 +8040,7 @@ int   load_switch(int n, int sx, int sy, int f)
       wbuf[1] = (char) (swtd[cn][lpt++].di & 0xff);
       wbuf[2] = '\0';
       /* 座標が地図の外なら地形は変えない (c-bugs 4-57) */
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y) {
+      if (xx >= 0 && xx < world_w && yy >= 0 && yy < world_h) {
         if (i == 1) {
           map[yy][xx].tip = ((map[yy][xx].tip & (TCLEAR ^ T_ROOF)) | set_dd(wbuf));
           map[yy][xx].height = dd_height_of(wbuf);
@@ -7969,7 +8054,7 @@ int   load_switch(int n, int sx, int sy, int f)
       write_companion(n, 0, wbuf, 0);
       break;
     case 24:
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y)
+      if (xx >= 0 && xx < world_w && yy >= 0 && yy < world_h)
         map[yy][xx].tip &= ~T_SURFACE;
       snprintf(wbuf, sizeof(wbuf),"#remap\n");
       write_companion(n, 0, wbuf, 0);
@@ -7979,8 +8064,8 @@ int   load_switch(int n, int sx, int sy, int f)
       j = swtd[cn][lpt++].di;
       /* 始点が地図の外 (負値含む) なら何もしない (c-bugs 4-57) */
       if (xx >= 0 && yy >= 0)
-        for(; *p != '\0' && yy < MAX_Y-2 ; yy++)
-          for(i = 0; *p != '\0' && i < j && xx+i < MAX_X-2; p += 2 , i++) {
+        for(; *p != '\0' && yy < world_h-2 ; yy++)
+          for(i = 0; *p != '\0' && i < j && xx+i < world_w-2; p += 2 , i++) {
             map[yy][xx+i].tip = ((map[yy][xx+i].tip & (TCLEAR ^ T_ROOF)) | set_dd(p));
             map[yy][xx+i].height = dd_height_of(p);
           }
@@ -8135,10 +8220,10 @@ int   load_switch(int n, int sx, int sy, int f)
         cd[n].y += yy;
       }
       /* bug ? fix 20000802 */
-      if (cd[n].x < 1 || cd[n].x >= MAX_X - 1)
-        cd[n].x %= MAX_X;
-      if (cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
-        cd[n].y %= MAX_Y;
+      if (cd[n].x < 1 || cd[n].x >= world_w - 1)
+        cd[n].x %= world_w;
+      if (cd[n].y < 1 || cd[n].y >= world_h - 1)
+        cd[n].y %= world_h;
       switch (swtd[cn][lpt++].di) {
       case 'n':
       case 'N':   /* 北 */
@@ -8649,7 +8734,7 @@ int    save_sd(int n, int x, int y, int tp, char *mes, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     switch (*(rbuf + 1)) {
@@ -8756,7 +8841,7 @@ int    save_sd(int n, int x, int y, int tp, char *mes, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     if (*(rbuf + 1) == tp && x == xx && y == yy)
@@ -8847,7 +8932,7 @@ int    set_title(int n, int x, int y, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     switch (*(rbuf + 1)) {
@@ -9765,8 +9850,8 @@ void   item_destruct()
   int    i;
   int    f;
 
-  for (x = 0; x < MAX_X; x++) {
-    for (y = 0; y < MAX_Y; y++) {
+  for (x = 0; x < world_w; x++) {
+    for (y = 0; y < world_h; y++) {
       ip = nullptr;
       if (map[y][x].tip & (T_ITEM | T_TRAP)) {
   f = ~(T_ITEM | T_TRAP);
@@ -9821,8 +9906,8 @@ void   min_proc()
   remap_gate_and_switch();
 
   item_destruct();
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0; x < world_w; x++) {
       switch (map[y][x].tip & TMASK) { /* 草が生える */
       case T_WATER:
   if (PER_DICE >= 50)
@@ -9852,7 +9937,7 @@ void   min_proc()
   case 3:
     dx--;
   }
-  if ((dx > 0 && dx < MAX_X - 1) && (dy > 0 && dy < MAX_Y - 1) &&
+  if ((dx > 0 && dx < world_w - 1) && (dy > 0 && dy < world_h - 1) &&
       !(map[dy][dx].tip & T_ROOF) && !(map[dy][dx].tip & TMASK)) {
     map[dy][dx].tip |= T_PLANT;
   }
@@ -9905,8 +9990,8 @@ void   min_proc()
 
 void    clear_gate_and_switch_on_map(){
   int x, y;
-  for(y=1; y<=MAX_Y-2; y++)
-    for(x=1; x<=MAX_X-2; x++){
+  for(y=1; y<=world_h-2; y++)
+    for(x=1; x<=world_w-2; x++){
       if((map[y][x].tip & TMASK) == T_TGATE)
   map[y][x].tip = (map[y][x].tip & TCLEAR) | T_EWALL ;
   map[y][x].tip &= ~T_SWITCH;
@@ -9923,7 +10008,7 @@ void    remap_gate_and_switch()
     if (gatedata[cn][0].di == 'G') {
       x = gatedata[cn][1].di;
       y = gatedata[cn][2].di;
-      if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+      if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
   continue;
       map[y][x].tip = ((map[y][x].tip & TCLEAR) | T_TGATE);
     }
@@ -9937,7 +10022,7 @@ void    remap_gate_and_switch()
 */
       x = swtd[cn][0].di;
       y = swtd[cn][1].di;
-      if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+      if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
   continue;
       map[y][x].tip |= T_SWITCH;
 /*
@@ -11465,7 +11550,7 @@ void load_obj()
     } else {
         x = decimal_load(3,&p);
         y = decimal_load(3,&p);
-        if(x < 0 || x > MAX_X - 1 || y < 0 || y > MAX_Y - 1)
+        if(x < 0 || x > world_w - 1 || y < 0 || y > world_h - 1)
             continue;
     }
 

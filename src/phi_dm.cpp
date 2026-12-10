@@ -66,6 +66,22 @@ FILE  *sfp;
 char   tcp_addr[16];
 char   land_name[32];
 MapData map[MAX_Y][MAX_X];
+int    world_w = 256;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
+int    world_h = 256;  /* 世界の実際の高さ */
+int    opt_noskill = 0;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
+int    opt_lang_en = 0;  /* phi.opt の lang=en で 1 (英語メッセージ) */
+
+/* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
+   opt_lang_en のとき末尾に " (English)" を付ける
+   (旧 SKILL_VER マクロのコンパイル時連結の実行時版)。 */
+const char *phi_version()
+{
+  static char ver_buf[256];
+  snprintf(ver_buf, sizeof(ver_buf), "%s%s%s", PHI_VERSION,
+           opt_noskill ? " (No Skill)" : "",
+           opt_lang_en ? " (English)" : "");
+  return (ver_buf);
+}
 long   tax;
 int    tslide;
 char   yname[32];
@@ -201,7 +217,7 @@ static void chr_position_switch_check(int n)
   if (cd[n].bx == cd[n].x && cd[n].by == cd[n].y)
 	return;
   if (cd[n].bx >= 0 && cd[n].by >= 0 &&
-		cd[n].bx < MAX_X && cd[n].by < MAX_Y) {
+		cd[n].bx < world_w && cd[n].by < world_h) {
 	if (map[cd[n].by][cd[n].bx].tip & T_SWITCH)
 	  load_switch(n, cd[n].bx, cd[n].by, 2);
 	/* add for area flag 20000629 */
@@ -339,7 +355,7 @@ int    main(int argc, char **argv)
   pet_load();    /* PHIDM NEO extension: phi.pet pet system */
   oldh = hour = (int) (timestr[11] - '0') * 10 + (int) (timestr[12] - '0') + tslide;
   log_print("start    : Dungeon Master ");
-  snprintf(buf, sizeof(buf),"version  : %s ", PHI_VERSION);
+  snprintf(buf, sizeof(buf),"version  : %s ", phi_version());
   log_print(buf);
   snprintf(buf, sizeof(buf),"tax      : %li ", tax);
   log_print(buf);
@@ -876,19 +892,16 @@ int    main(int argc, char **argv)
 		if (wizeyef)	wizard_light(n);
 		else			wizard_eye_f(n,0);
 
-		#ifdef ENPRN /* DM負荷表示 by NEO 2011/11/13 */
+		/* DM負荷表示 by NEO 2011/11/13。第4段階: ENPRN はこのツリーの
+		   どこでも定義されておらず #else 側だけが生きるデッドコード
+		   だったため、コンパイル時分岐をやめて phi.opt の lang= で
+		   実行時に選ぶ。英語の "DM LOAD:" は ENPRN 側の既存文面。 */
 		  snprintf(buf, sizeof(buf)-1, 
-		  " [DM LOAD: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
+		  opt_lang_en ? " [DM LOAD: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n" 
+		              : " [DM負荷: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
 		  (int)server_lag_prev2, (long)server_lag_prev2 / 10.0, 
 		  (int)server_lag_prev, (long)server_lag_prev / 10.0, 
 		  (int)server_lag, (long)server_lag / 10.0);
-		#else
-		  snprintf(buf, sizeof(buf)-1, 
-		  " [DM負荷: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
-		  (int)server_lag_prev2, (long)server_lag_prev2 / 10.0, 
-		  (int)server_lag_prev, (long)server_lag_prev / 10.0, 
-		  (int)server_lag, (long)server_lag / 10.0);
-		#endif
 		  check_write(n, buf); /* ここまで */
 
 		dmprintf(n, 0, buf, sizeof(buf),DMM_ACCESS);
@@ -1196,19 +1209,16 @@ int    main(int argc, char **argv)
 	  if (wizeyef)	  wizard_light(n);
 	  else			  wizard_eye_f(n,0);
 	  
-		#ifdef ENPRN /* DM負荷表示 by NEO 2011/11/13 */
+		/* DM負荷表示 by NEO 2011/11/13。第4段階: ENPRN はこのツリーの
+		   どこでも定義されておらず #else 側だけが生きるデッドコード
+		   だったため、コンパイル時分岐をやめて phi.opt の lang= で
+		   実行時に選ぶ。英語の "DM LOAD:" は ENPRN 側の既存文面。 */
 		  snprintf(buf, sizeof(buf)-1, 
-		  " [DM LOAD: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
+		  opt_lang_en ? " [DM LOAD: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n" 
+		              : " [DM負荷: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
 		  (int)server_lag_prev2, (long)server_lag_prev2 / 10.0, 
 		  (int)server_lag_prev, (long)server_lag_prev / 10.0, 
 		  (int)server_lag, (long)server_lag / 10.0);
-		#else
-		  snprintf(buf, sizeof(buf)-1, 
-		  " [DM負荷: %i(%.2f) -> %i(%.2f) -> %i(%.2f)]\n", 
-		  (int)server_lag_prev2, (long)server_lag_prev2 / 10.0, 
-		  (int)server_lag_prev, (long)server_lag_prev / 10.0, 
-		  (int)server_lag, (long)server_lag / 10.0);
-		#endif
 		  check_write(n, buf); /* ここまで */
 
 	  /* 到着バッチの残り (サイズ・スタイル等の指定行) を先に適用して
@@ -1764,7 +1774,7 @@ void   set_view(int n)
  *
  */
 
-	  if (xx < 0 || xx >= MAX_X || yy < 0 || yy >= MAX_Y) {
+	  if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h) {
 		UNSEE(n,(y+1),(x+2));
   continue;
 	  }
@@ -2374,7 +2384,7 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
   cng = 0;
 
   if (TCN_NOMOVE(n)
-	  || ex < 1 || ex >= MAX_X - 1 || ey < 1 || ey >= MAX_Y - 1) {
+	  || ex < 1 || ex >= world_w - 1 || ey < 1 || ey >= world_h - 1) {
 	cng = 1;
 	ex = sx;
 	ey = sy;
@@ -2401,7 +2411,7 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
 	for (bi = 1; bi < 4 && (ex != sx || ey != sy); bi++) {
 	  bx2 = ex + BIG_OFF[bi][0];
 	  by2 = ey + BIG_OFF[bi][1];
-	  if (bx2 < 1 || bx2 >= MAX_X - 1 || by2 < 1 || by2 >= MAX_Y - 1) {
+	  if (bx2 < 1 || bx2 >= world_w - 1 || by2 < 1 || by2 >= world_h - 1) {
 		cng = 1;
 		ex = sx;
 		ey = sy;
@@ -2552,7 +2562,7 @@ static void embed_chr(int n, int x, int y, int *conflict)
   MapData *d;
   int i;
 
-  if (x < 0 || x >= MAX_X || y < 0 || y >= MAX_Y)
+  if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return;
   d = &(map[y][x]);
   for(i = 0; i < MAX_CHRS_INONE; i++) {
@@ -2660,7 +2670,7 @@ void   clear_chr_pos(int n, int x, int y)
   MapData *d;
   int i;
 
-  if (x < 0 || x >= MAX_X || y < 0 || y >= MAX_Y)
+  if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return;
   d = &(map[y][x]);
   for(i = 0; i < MAX_CHRS_INONE; i++) {
@@ -3508,7 +3518,7 @@ void   input_analyze(int n, char *rbuf)
 	  cd[n].st = ST_COMMAND;
 	  CN_GASIFY(n) = 0;
 	  if (std::sscanf(rbuf, "%i %i", &rx, &ry) != 2
-	      || rx < 0 || rx >= MAX_X || ry < 0 || ry >= MAX_Y) {
+	      || rx < 0 || rx >= world_w || ry < 0 || ry >= world_h) {
 	    dmcheck_write(n, DMM_REMOTE_NO_POS);
 	    break;
 	  }

@@ -7,17 +7,17 @@
 /* moved for configure language 20001208 */
 #include "phi_dm.cnf"
 
+/* phi.opt の lang=en で 1 (英語メッセージ)。第3段階: 言語の実行時切替。
+   dm_msg.h (dm_msg_rt.h) より前で宣言しておく。 */
+extern int    opt_lang_en;
+
 #include "dm_msg.h"
 
-#ifdef NO_SKILL
-#define SKILL_VER " (No Skill)"
-#else
-#define SKILL_VER ""
-#endif
+/* " (No Skill)" の付加は実行時に phi_version() で行う (旧 SKILL_VER マクロ) */
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.5.3 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.5.3 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -1139,6 +1139,10 @@ extern FILE  *sfp;
 extern char   tcp_addr[16];
 extern char   land_name[32];
 extern MapData map[MAX_Y][MAX_X];
+extern int    world_w;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
+extern int    world_h;  /* 世界の実際の高さ */
+extern int    opt_noskill;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
+const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */
 extern int yslide;  /* 西暦との差 */
