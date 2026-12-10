@@ -3655,8 +3655,8 @@ void   load_fd()
   for (i = 0; i < 256; i++) {
     ary[i] = 0;
   }
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
         map[y][x].area = 0;
 #ifdef AREA_SUB
         map[y][x].area_sub = 0;
@@ -5070,6 +5070,49 @@ void   free_swtd()
   free(menud); /* add for menu 20041212 */
 }
 
+/* map / dobj を世界の実サイズ (world_w x world_h) で確保する。
+   上限 (MAX_X x MAX_Y) で静的確保すると、小さな世界でも
+   1プロセスあたり約12MBの bss を抱えるため。呼び出しは
+   startup_data_check() で世界サイズが決まった後、load_dd() の前。 */
+void alloc_world_map()
+{
+  int y;
+  map = (MapData **) std::calloc(world_h, sizeof(MapData *));
+#if MAX_OBJECTS > 0
+#if MAX_OBJECTS > 255
+  dobj = (unsigned short **) std::calloc(world_h, sizeof(unsigned short *));
+#else
+  dobj = (unsigned char **) std::calloc(world_h, sizeof(unsigned char *));
+#endif
+#endif
+  if (map == nullptr
+#if MAX_OBJECTS > 0
+      || dobj == nullptr
+#endif
+      ) {
+    fprintf(stderr, "Insufficient memory for world map\n");
+    exit(1);
+  }
+  for (y = 0; y < world_h; y++) {
+    map[y] = (MapData *) std::calloc(world_w, sizeof(MapData));
+#if MAX_OBJECTS > 0
+#if MAX_OBJECTS > 255
+    dobj[y] = (unsigned short *) std::calloc(world_w, sizeof(unsigned short));
+#else
+    dobj[y] = (unsigned char *) std::calloc(world_w, sizeof(unsigned char));
+#endif
+#endif
+    if (map[y] == nullptr
+#if MAX_OBJECTS > 0
+        || dobj[y] == nullptr
+#endif
+        ) {
+      fprintf(stderr, "Insufficient memory for world map\n");
+      exit(1);
+    }
+  }
+}
+
 void   load_dd()
 {
   int    x, y;
@@ -5149,8 +5192,8 @@ void   load_dd()
   CPYSTR(cirunit, "gp");
   std::memset(init_graphic, '\0', sizeof(init_graphic));
 
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
       map[y][x].tip = (T_MWALL | T_ROOF);
 #if MAX_OBJECTS > 0
       dobj[y][x] = 0;
@@ -11509,7 +11552,8 @@ void clear_obj()
 {
   int i;
 
-  std::memset(dobj,'\0',sizeof(dobj));
+  for (i = 0; i < world_h; i++)
+    std::memset(dobj[i],'\0',sizeof(dobj[0][0]) * world_w);
   std::memset(od,'\0',sizeof(od));
   for(i=0;i<MAX_OBJECTS;i++)
     od[i].x = od[i].y = -1;

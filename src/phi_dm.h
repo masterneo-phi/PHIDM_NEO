@@ -1126,9 +1126,9 @@ typedef struct objects {  /* オブジェクトデータ */
 
 extern ObjData od[MAX_OBJECTS];
 #if MAX_OBJECTS > 255
-extern unsigned short dobj[MAX_Y][MAX_X];
+extern unsigned short **dobj;
 #else
-extern unsigned char dobj[MAX_Y][MAX_X];
+extern unsigned char **dobj;
 #endif
 
 extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
@@ -1138,7 +1138,7 @@ extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
 extern FILE  *sfp;
 extern char   tcp_addr[16];
 extern char   land_name[32];
-extern MapData map[MAX_Y][MAX_X];
+extern MapData **map;
 extern int    world_w;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
 extern int    world_h;  /* 世界の実際の高さ */
 extern int    opt_noskill;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */

@@ -102,6 +102,8 @@ int    save_cd_safe(int, int);
 int    save_sav_safe(int);
 int    backup_cd_safe(int);
 void   startup_data_check();
+void   alloc_world_map();
+void   alloc_world_map();
 int    load_authority(int);
 int    have_authority(int,int,int,int);
 void   load_ed_o();

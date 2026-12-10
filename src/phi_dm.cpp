@@ -57,15 +57,15 @@ ExportItemData  *first_export_data;
 char id_ban[BANNEDIDMAX][16];
 ObjData od[MAX_OBJECTS];
 #if MAX_OBJECTS > 255
-unsigned short dobj[MAX_Y][MAX_X];
+unsigned short **dobj = nullptr;
 #else
-unsigned char dobj[MAX_Y][MAX_X];
+unsigned char **dobj = nullptr;
 #endif
 int    is_see_magic_effects;
 FILE  *sfp;
 char   tcp_addr[16];
 char   land_name[32];
-MapData map[MAX_Y][MAX_X];
+MapData **map = nullptr;
 int    world_w = 256;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
 int    world_h = 256;  /* 世界の実際の高さ */
 int    opt_noskill = 0;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
@@ -340,7 +340,7 @@ int    main(int argc, char **argv)
   CPYSTR(timestr, (char *) asctime(sttime));
   min =   (int) (timestr[14] - '0') * 10 + (int) (timestr[15] - '0');		/* bug fix 20000522 */
   dsec = ((int) (timestr[17] - '0') * 10 + (int) (timestr[18] - '0')) * 10;
-  startup_data_check(); /* データのサイズ・書き込み可否を先に確かめる */
+  startup_data_check(); alloc_world_map(); /* データのサイズ・書き込み可否を先に確かめる */
   if (!set_server(get_server_port())){
 	puts(" Server Set Error. ");
 	exit(1);
