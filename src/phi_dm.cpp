@@ -70,6 +70,10 @@ int    world_w = 256;  /* 世界の実際の幅 (起動時に phi.dd から決�
 int    world_h = 256;  /* 世界の実際の高さ */
 int    opt_noskill = 0;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
 int    opt_lang_en = 0;  /* phi.opt の lang=en で 1 (英語メッセージ) */
+int    opt_splitlog = 0; /* phi.opt の splitlog=1 で 1 (月別ログ) */
+int    opt_domain_display = 0; /* phi.opt の domain_display=1 で 1 */
+int    opt_oldweapon = 0; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
+int    opt_c_backup = C_BACKUP; /* phi.opt の c_backup=N で上書き */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
    opt_lang_en のとき末尾に " (English)" を付ける
@@ -434,7 +438,7 @@ int    main(int argc, char **argv)
 	  }
 	  /* end */
 	  init_connected_cd(n);
-	  snprintf(buf, sizeof(buf),"connect  : (%i:%i) = %s ", n, cd[n].fd, cd[n].str);
+	  snprintf(buf, sizeof(buf),"connect  : (%i:%i) = %s ", n, cd[n].fd, ip_domain_check(n));
 	  log_print(buf);
 	}
 	/* 接続切断受理 */
@@ -1505,19 +1509,20 @@ void   signal_trap(int sig)
 void   log_print(char *mes)
 {
   FILE	*fp;
-#ifdef SPLITLOG
   char tstr[TIMESTRMAX];
-#endif
 
   abstime = time(nullptr);
   sttime = (struct tm *) localtime(&abstime);
 
-#ifdef SPLITLOG
-  strftime(tstr, TIMESTRMAX, "phi_logs/%Y%m.log", sttime);
-  if ((fp = fopen(tstr, "ab")) == nullptr)
-#else
-  if ((fp = fopen("phi.log", "ab")) == nullptr)
-#endif
+  /* splitlog=1 (phi.opt) のとき月別ファイルへ。フォルダは起動時に
+     load_phi_opt() が用意する。 */
+  if (opt_splitlog) {
+    strftime(tstr, TIMESTRMAX, "phi_logs/%Y%m.log", sttime);
+    fp = fopen(tstr, "ab");
+  } else {
+    fp = fopen("phi.log", "ab");
+  }
+  if (fp == nullptr)
 	return;
 
   fprintf(fp, "[%-24.24s] %s \n", asctime(sttime), mes);

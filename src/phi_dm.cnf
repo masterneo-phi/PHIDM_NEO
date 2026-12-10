@@ -4,7 +4,7 @@
 #define	MAX_X		1024
 #define	MAX_Y		1024
 
-#define C_BACKUP	16
+#define C_BACKUP	16	/* キャラバックアップ保持数の既定 (phi.opt の c_backup=N で上書き可) */
 
 #define MAX_ENEMIES     1024
 #define MAX_OBJECTS     2048

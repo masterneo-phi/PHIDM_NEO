@@ -27,9 +27,7 @@ extern int    opt_lang_en;
 
 #define VERS_SPELL_JEWEL  "05097540"
 
-#ifdef SPLITLOG
-#define TIMESTRMAX 25
-#endif
+#define TIMESTRMAX 25	/* phi_logs/%Y%m.log のバッファ長 (splitlog 実行時化で常時定義) */
 
 /* added by Qajin 20000228 */
 #define IS_CLIENT_PHIWIN(n) (cd[n].cv >= 5090152 && cd[n].cv <= 5090154)
@@ -1142,6 +1140,10 @@ extern MapData **map;
 extern int    world_w;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
 extern int    world_h;  /* 世界の実際の高さ */
 extern int    opt_noskill;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
+extern int    opt_splitlog; /* phi.opt の splitlog=1 で 1 (月別ログ) */
+extern int    opt_domain_display; /* phi.opt の domain_display=1 で 1 */
+extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
+extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
 const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */

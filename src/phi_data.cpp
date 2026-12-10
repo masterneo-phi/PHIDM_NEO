@@ -12,6 +12,13 @@
 #include  <unistd.h>
 #include  <climits>
 #include  <dirent.h>
+#include  <cerrno>
+#if defined(_WIN32) || defined(__MINGW32__)
+#include  <direct.h>
+#else
+#include  <sys/stat.h>
+#include  <sys/types.h>
+#endif
 #include  <array>
 
 #include  "tcp.h"
@@ -1622,7 +1629,7 @@ int    backup_cd(int n)
   }
   CPYSTR(buf, ".\n");
   fputs(buf, wfp);
-  for (i = 1; i < C_BACKUP; i++) {
+  for (i = 1; i < opt_c_backup; i++) {
     if (efgets(buf, 255, rfp) == nullptr)
       break;
     if (*buf != ':')
@@ -3481,12 +3488,49 @@ static void load_phi_opt()
     if (!std::strcmp(key, "lang"))
       /* lang=en だけ英語。それ以外 (jp・無効値) は日本語へ戻す。 */
       opt_lang_en = (!std::strcmp(p, "en"));
+    if (!std::strcmp(key, "splitlog"))
+      opt_splitlog = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "domain_display"))
+      opt_domain_display = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "oldweapon"))
+      opt_oldweapon = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "c_backup")) {
+      /* キャラバックアップ保持数。1 (自分だけ) 〜1024 に丸める。 */
+      opt_c_backup = std::atoi(p);
+      if (opt_c_backup < 1)
+        opt_c_backup = 1;
+      if (opt_c_backup > 1024)
+        opt_c_backup = 1024;
+    }
   }
   std::fclose(fp);
+  if (opt_splitlog) {
+    /* 月別ログの置き場を用意する。無いと fopen が失敗してログが
+       無言で消えるため、起動時に作る (makeopts.sh の mkdir 相当)。 */
+#if defined(_WIN32) || defined(__MINGW32__)
+    if (_mkdir("phi_logs") != 0 && errno != EEXIST)
+#else
+    if (mkdir("phi_logs", 0700) != 0 && errno != EEXIST)
+#endif
+      std::fprintf(stderr,
+        "Warning: cannot create phi_logs directory; split logs will be lost.\n");
+  }
   if (opt_noskill)
     log_print((char *) "phi.opt: noskill=1 (No Skill mode)");
   if (opt_lang_en)
     log_print((char *) "phi.opt: lang=en (English messages)");
+  if (opt_splitlog)
+    log_print((char *) "phi.opt: splitlog=1 (monthly log files)");
+  if (opt_domain_display)
+    log_print((char *) "phi.opt: domain_display=1 (domain names in log)");
+  if (opt_oldweapon)
+    log_print((char *) "phi.opt: oldweapon=1 (old weapon properties)");
+  if (opt_c_backup != C_BACKUP) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: c_backup=%d (character backups kept)", opt_c_backup);
+    log_print(msg.data());
+  }
 }
 
 /* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
