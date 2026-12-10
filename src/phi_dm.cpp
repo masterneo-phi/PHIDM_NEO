@@ -55,7 +55,7 @@ char init_graphic[MAX_INIT_GRAPHIC][32];
 int init_graph_n;
 ExportItemData  *first_export_data;
 char id_ban[BANNEDIDMAX][16];
-ObjData od[MAX_OBJECTS];
+ObjData *od = nullptr; /* alloc_capacity() で opt_objects 件を確保 */
 #if MAX_OBJECTS > 255
 unsigned short **dobj = nullptr;
 #else
@@ -74,6 +74,8 @@ int    opt_splitlog = 0; /* phi.opt の splitlog=1 で 1 (月別ログ) */
 int    opt_domain_display = 0; /* phi.opt の domain_display=1 で 1 */
 int    opt_oldweapon = 0; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
 int    opt_c_backup = C_BACKUP; /* phi.opt の c_backup=N で上書き */
+int    opt_enemies = MAX_ENEMIES; /* phi.opt の enemies=N で上書き */
+int    opt_objects = MAX_OBJECTS; /* phi.opt の objects=N で上書き */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
    opt_lang_en のとき末尾に " (English)" を付ける
@@ -90,7 +92,7 @@ long   tax;
 int    tslide;
 char   yname[32];
 int    max_enemy;
-CHRData cd[MAX_NTTYS + MAX_ENEMIES];
+CHRData *cd = nullptr; /* alloc_capacity() で MAX_NTTYS+opt_enemies 件を確保 */
 int    eflag;
 int    log_op;
 int    adding_power_spell_flag;
@@ -328,7 +330,17 @@ int    main(int argc, char **argv)
   signal(SIGPIPE, SIG_IGN);
 #endif
   tcp_initialize();
-  for (n = 0; n < MAX_ENEMIES + MAX_NTTYS; n++) {
+  tax = 0;
+  tslide = 0;
+  abstime = time(nullptr);
+  sttime = (struct tm *) localtime(&abstime);
+  CPYSTR(timestr, (char *) asctime(sttime));
+  min =   (int) (timestr[14] - '0') * 10 + (int) (timestr[15] - '0');		/* bug fix 20000522 */
+  dsec = ((int) (timestr[17] - '0') * 10 + (int) (timestr[18] - '0')) * 10;
+  startup_data_check(); alloc_world_map(); alloc_capacity();
+  /* データのサイズ・書き込み可否を先に確かめる。cd / od は
+     phi.opt の enemies / objects が決まってから確保する。 */
+  for (n = 0; n < opt_enemies + MAX_NTTYS; n++) {
 	cd[n].fd = -1;
 	cd[n].uid[0] = 0;
 	cd[n].type = CT_NOEXIST;
@@ -337,14 +349,6 @@ int    main(int argc, char **argv)
 	cd[n].extension = nullptr;
 	cd[n].party = 0; /* add 20020822 */
   }
-  tax = 0;
-  tslide = 0;
-  abstime = time(nullptr);
-  sttime = (struct tm *) localtime(&abstime);
-  CPYSTR(timestr, (char *) asctime(sttime));
-  min =   (int) (timestr[14] - '0') * 10 + (int) (timestr[15] - '0');		/* bug fix 20000522 */
-  dsec = ((int) (timestr[17] - '0') * 10 + (int) (timestr[18] - '0')) * 10;
-  startup_data_check(); alloc_world_map(); /* データのサイズ・書き込み可否を先に確かめる */
   if (!set_server(get_server_port())){
 	puts(" Server Set Error. ");
 	exit(1);

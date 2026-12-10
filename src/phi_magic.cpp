@@ -9,6 +9,7 @@
 #include  <ctime>
 #include  <climits>
 #include  <array>
+#include  <vector>
 
 #include  "phi_dm.h"
 #include  "phi_attack.h"
@@ -168,9 +169,9 @@ void spell_analyze(int n, char *spell)
   /* buf は CPYSTR/CATSTR (sizeof(d) を使うマクロ) で使うため C 配列のまま */
   char   buf[256];
   int    er;
-  int    cbuf[MAX_ENEMIES];
-  int    ebuf[MAX_ENEMIES];
-  int    ebuf2[MAX_ENEMIES];
+  std::vector<int> cbuf(opt_enemies);
+  std::vector<int> ebuf(opt_enemies);
+  std::vector<int> ebuf2(opt_enemies);
   int    mdp;
   int    x, y;
   int    i, j, k, l, m, o;
@@ -553,7 +554,7 @@ if (!opt_noskill) {
     *spell = ftoupper(*spell);
     i = (int) std::strlen(spell);
     k = l = m = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
       if (ed_o[j].apc == 3) {
   if ((!std::strncmp(spell, ed_o[j].name, i) &&
        (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) &&
@@ -627,7 +628,7 @@ if (opt_noskill) {
       if (m < 1)
   m = 1;
     }
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* 発生位置 */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* 発生位置 */
       if (cbuf[j]) {
   ed_o[j].ix = cd[n].x;
   ed_o[j].iy = cd[n].y;
@@ -635,7 +636,7 @@ if (opt_noskill) {
     }
     o = k = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
   if (cd[j].type == CT_NOEXIST) {
     ebuf[k++] = j;  /* 存在しない */
   } else {
@@ -662,7 +663,7 @@ if (opt_noskill) {
       m = k;
     for (i = 0; i < m; i++) {
       j = ebuf[i];
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
   if (cd[j].type != CT_NOEXIST) { /* 消滅 */
     for (i = 0; i < MAX_ITEMS; i++) {
       delete_item(&(cd[j].id[i]));
@@ -685,7 +686,7 @@ if (opt_noskill) {
 	*spell = ftoupper(*spell);
     i = std::strlen(spell);
     k = l = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
       if (ed_o[j].apc == 3) {
   if (((ed_o[j].apcode == 0) && (i != 0) &&
        (!std::strncmp(spell, ed_o[j].name, i) &&
@@ -756,7 +757,7 @@ if (opt_noskill) {
     }
     i = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && (cbuf[cd[j].et] != 0)) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && (cbuf[cd[j].et] != 0)) {
         /* add for controlable sammon 20000614 */
         if((i = cd[j].vf2) >= 0 && i != n && l) {
           k = (7 * cd[n].lv[LV_WIZARD] + 7 * cd[n].lv[LV_CREATER]
@@ -5067,7 +5068,7 @@ void   mg_area_attack(int n, MagicData * m, int f, int f2)
   dmprintf(n, 0, buf.data(), buf.size(),DMM_AREA_EXCHANGE_COMP, m->spell);
   check_write(n, buf.data());
 
-  for (i = 1; i < MAX_NTTYS + MAX_ENEMIES; i++)
+  for (i = 1; i < MAX_NTTYS + opt_enemies; i++)
     if (cd[i].type) {
       ar2 = (int) (unsigned int) map[cd[i].y][cd[i].x].area;
       if (fld[ar1].floor == fld[ar2].floor) {
@@ -5918,7 +5919,7 @@ void clear_magic_obj()
 	move_obj(MHit,-1,-1,-1);
 	for(i=0;i<9;i++)
 		move_obj(MExplode[i/3][i%3],-1,-1,-1);
-	for(i=0;i<MAX_OBJECTS;i++)
+	for(i=0;i<opt_objects;i++)
 		if (od[i].gname != nullptr && od[i].x >= 0 && od[i].y >= 0) /* bug fix 20010507 */
 			dobj[od[i].y][od[i].x] = i+1;
 

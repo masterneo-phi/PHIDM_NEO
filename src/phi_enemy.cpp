@@ -2331,7 +2331,7 @@ int    view_location(int n, int j, int *vx, int *vy)
   int xx, yy;
 
   /* trace = -1 のまま呼ばれる経路があるため、ここで範囲を確かめる (c-bugs 4-46) */
-  if (j < 0 || j >= MAX_NTTYS + MAX_ENEMIES) return 0;
+  if (j < 0 || j >= MAX_NTTYS + opt_enemies) return 0;
 
   /* view 位置への変換 */
   xx= -py[cd[n].d] * (cd[j].x-cd[n].x) + px[cd[n].d] * (cd[j].y-cd[n].y);

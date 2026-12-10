@@ -103,7 +103,7 @@ int    save_sav_safe(int);
 int    backup_cd_safe(int);
 void   startup_data_check();
 void   alloc_world_map();
-void   alloc_world_map();
+void   alloc_capacity(); /* cd / od を phi.opt の件数で確保 (第7段階) */
 int    load_authority(int);
 int    have_authority(int,int,int,int);
 void   load_ed_o();

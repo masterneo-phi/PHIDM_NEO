@@ -1122,7 +1122,7 @@ typedef struct objects {  /* オブジェクトデータ */
   char  *id;              /* ID(識別名)         */
 }       ObjData;
 
-extern ObjData od[MAX_OBJECTS];
+extern ObjData *od; /* phi.opt の objects=N 件を起動時に確保 (第7段階) */
 #if MAX_OBJECTS > 255
 extern unsigned short **dobj;
 #else
@@ -1144,13 +1144,15 @@ extern int    opt_splitlog; /* phi.opt の splitlog=1 で 1 (月別ログ) */
 extern int    opt_domain_display; /* phi.opt の domain_display=1 で 1 */
 extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
 extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
+extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既定 MAX_ENEMIES) */
+extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
 const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */
 extern int yslide;  /* 西暦との差 */
 extern char   yname[32];  /* 暦号 */
 extern int    max_enemy;
-extern CHRData cd[MAX_NTTYS + MAX_ENEMIES];
+extern CHRData *cd; /* MAX_NTTYS + opt_enemies 件を起動時に確保 (第7段階) */
 extern int    eflag;
 
 extern int    log_op;

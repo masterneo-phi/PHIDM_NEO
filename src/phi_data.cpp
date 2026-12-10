@@ -20,6 +20,7 @@
 #include  <sys/types.h>
 #endif
 #include  <array>
+#include  <vector>
 
 #include  "tcp.h"
 #include  "phi_dm.h"
@@ -2500,7 +2501,7 @@ void   load_ed_o()
     ed_o[en].cooldown = 50;     /* 怒りが収まる割合 */
     ed_o[en].big = 0;   /* 2x2 の大きな敵ではない */
     ed_o[en].fdn = -1;     /* フラグを操作する発生・消滅数 */
-    ed_o[en].fbn = MAX_NTTYS + MAX_ENEMIES;
+    ed_o[en].fbn = MAX_NTTYS + opt_enemies;
     ed_o[en].fdead = ed_o[en].fborn = -1; /* 操作するフラグNo */
 
     i = 0;
@@ -2712,7 +2713,7 @@ void   load_ed_o()
       /* 定数モードの場合、出現する可能性のある全ての NPC を */
       /* 予め cd に割り振る。                              */
       for (i = 0; i < ed_o[en].nm; i++) { /* 発生条件のセット */
-  if (enmax >= MAX_ENEMIES + MAX_NTTYS)
+  if (enmax >= opt_enemies + MAX_NTTYS)
     break;
   cd[enmax].et = en;
   cd[enmax].wt = (fsps(80, ed_o[en].apt, 900000) >> 1);
@@ -3494,6 +3495,25 @@ static void load_phi_opt()
       opt_domain_display = (std::atoi(p) != 0);
     if (!std::strcmp(key, "oldweapon"))
       opt_oldweapon = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "enemies")) {
+      /* NPC スロット数。MapData.chr が short のため、キャラ番号
+         MAX_NTTYS+enemies-1 が 32767 を超えない 32704 が上限
+         (configure.sh の上限と同じ)。下限は 16。 */
+      opt_enemies = std::atoi(p);
+      if (opt_enemies < 16)
+        opt_enemies = 16;
+      if (opt_enemies > 32704)
+        opt_enemies = 32704;
+    }
+    if (!std::strcmp(key, "objects")) {
+      /* オブジェクト数。dobj が unsigned short で番号+1 を持つため
+         65535 が上限。下限は 16。 */
+      opt_objects = std::atoi(p);
+      if (opt_objects < 16)
+        opt_objects = 16;
+      if (opt_objects > 65535)
+        opt_objects = 65535;
+    }
     if (!std::strcmp(key, "c_backup")) {
       /* キャラバックアップ保持数。1 (自分だけ) 〜1024 に丸める。 */
       opt_c_backup = std::atoi(p);
@@ -3525,6 +3545,18 @@ static void load_phi_opt()
     log_print((char *) "phi.opt: domain_display=1 (domain names in log)");
   if (opt_oldweapon)
     log_print((char *) "phi.opt: oldweapon=1 (old weapon properties)");
+  if (opt_enemies != MAX_ENEMIES) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: enemies=%d (NPC slots)", opt_enemies);
+    log_print(msg.data());
+  }
+  if (opt_objects != MAX_OBJECTS) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: objects=%d (object slots)", opt_objects);
+    log_print(msg.data());
+  }
   if (opt_c_backup != C_BACKUP) {
     std::array<char, 128> msg;
     snprintf(msg.data(), msg.size(),
@@ -3618,17 +3650,17 @@ void startup_data_check()
 
   /* 上限超えの警告 (起動は止めない) */
   n = count_od_lines();
-  if (n > MAX_OBJECTS) {
+  if (n > opt_objects) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.od has %d :O lines but MAX_OBJECTS is %d. Excess objects are not loaded.",
-      n, MAX_OBJECTS);
+      "Warning: phi.od has %d :O lines but objects is %d. Excess objects are not loaded.",
+      n, opt_objects);
     data_check_warn(msg.data());
   }
   n = count_ed_blocks();
-  if (n > MAX_ENEMIES) {
+  if (n > opt_enemies) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.ed has %d enemy types but MAX_ENEMIES is %d. Excess types are excluded from some spawn processing.",
-      n, MAX_ENEMIES);
+      "Warning: phi.ed has %d enemy types but enemies is %d. Excess types are excluded from some spawn processing.",
+      n, opt_enemies);
     data_check_warn(msg.data());
   }
 }
@@ -5112,6 +5144,29 @@ void   free_swtd()
   free(swtd);
   free(msgd); /* add for quick message search 20030501 */
   free(menud); /* add for menu 20041212 */
+}
+
+/* cd / od を phi.opt の enemies / objects 件数で確保する。
+   上限 (MAX_ENEMIES / MAX_OBJECTS) で静的確保すると、小さな世界でも
+   cd だけで約2.3MBの bss を抱えるため。呼び出しは
+   startup_data_check() で phi.opt を読んだ後、データ読み込みの前。
+   CHRData / ObjData はポインタと整数だけの構造体なので、静的確保時の
+   ゼロ初期化と calloc は等価。 */
+void alloc_capacity()
+{
+  cd = (CHRData *) std::calloc(MAX_NTTYS + opt_enemies, sizeof(CHRData));
+#if MAX_OBJECTS > 0
+  od = (ObjData *) std::calloc(opt_objects, sizeof(ObjData));
+#endif
+  if (cd == nullptr
+#if MAX_OBJECTS > 0
+      || od == nullptr
+#endif
+      ) {
+    fprintf(stderr, "Insufficient memory for cd/od (enemies=%d objects=%d)\n",
+            opt_enemies, opt_objects);
+    exit(1);
+  }
 }
 
 /* map / dobj を世界の実サイズ (world_w x world_h) で確保する。
@@ -7622,7 +7677,7 @@ int   load_switch(int n, int sx, int sy, int f)
   int    xx, yy;
   int    prop, px, py;  /* 動作51/52/81/82 の伝播制御 (PHIDM NEO extension, from JET) */
   int    i, j, k, l, m, lpt, cn;
-  int    cbuf[MAX_ENEMIES];
+  std::vector<int> cbuf(opt_enemies);
   ItemOData **ip, *ip2;
   int    done;
   char  *p;
@@ -8104,7 +8159,7 @@ int   load_switch(int n, int sx, int sy, int f)
     case 21: /* 指定NPC殺害時 */
       /* target の範囲と name の NULL を確かめてから比べる (c-bugs 4-24) */
       p = swtd[cn][lpt++].dp;
-      if (cd[n].target < 0 || cd[n].target >= MAX_NTTYS + MAX_ENEMIES
+      if (cd[n].target < 0 || cd[n].target >= MAX_NTTYS + opt_enemies
        || cd[cd[n].target].name == nullptr || p == nullptr
        || std::strcmp(cd[cd[n].target].name, p)) {
         continue; /* 条件外のNPC殺害 */
@@ -8353,7 +8408,7 @@ int   load_switch(int n, int sx, int sy, int f)
     case 7:     /* クリーチャー発生スイッチ */
       CPYSTR(wbuf, swtd[cn][lpt++].dp);
       i = std::strlen(wbuf);
-      for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+      for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
   if (ed_o[j].apc == 2 &&
       !std::strncmp(ed_o[j].name, wbuf, i) &&
       (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) {
@@ -8363,7 +8418,7 @@ int   load_switch(int n, int sx, int sy, int f)
   }
       }
       for (j = MAX_NTTYS; j < enmax; j++) {
-  if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et] != 0) {
+  if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et] != 0) {
     if (cd[j].type == CT_NOEXIST) { /* 発生 */
       if (cd[j].ec == 0) {
         cd[j].wt = fsps(80, ed_o[cd[j].et].apt, 900000);
@@ -9880,7 +9935,7 @@ void   str_gc()
 
 #if MAX_OBJECTS > 0
   /* オブジェクト */
-  for(i=0;i<MAX_OBJECTS;i++){
+  for(i=0;i<opt_objects;i++){
     if(od[i].gname != nullptr)
         findstrdata(od[i].gname)->c = -1;
     if(od[i].name != nullptr)
@@ -11476,11 +11531,11 @@ int str_to_obj(char **p)
     if (name[0] == '\0')
         return (-1);
 
-    for(n = 0; n < MAX_OBJECTS; n++)
+    for(n = 0; n < opt_objects; n++)
       if (od[n].gname == nullptr)
         break;
 
-    if (n == MAX_OBJECTS)
+    if (n == opt_objects)
       return (-2);
 
     SKIP_SPACE(*p);
@@ -11598,8 +11653,8 @@ void clear_obj()
 
   for (i = 0; i < world_h; i++)
     std::memset(dobj[i],'\0',sizeof(dobj[0][0]) * world_w);
-  std::memset(od,'\0',sizeof(od));
-  for(i=0;i<MAX_OBJECTS;i++)
+  std::memset(od,'\0',sizeof(ObjData) * opt_objects);
+  for(i=0;i<opt_objects;i++)
     od[i].x = od[i].y = -1;
 }
 
@@ -11669,7 +11724,7 @@ int save_obj()
   if ((fp = efopen("phi.od", "wb")) == nullptr)
     return(-1);
 
-  for (i = 0; i < MAX_OBJECTS; i++) {
+  for (i = 0; i < opt_objects; i++) {
     if (od[i].gname != nullptr) {
       if (od[i].x < 0) {
           snprintf(buf,sizeof(buf),":O --- --- %-15s  %c",od[i].gname,
@@ -11711,10 +11766,10 @@ int search_obj(int s,char *p)
 {
     int i;
 
-    for(i=s;i<MAX_OBJECTS;i++)
+    for(i=s;i<opt_objects;i++)
         if (od[i].id != nullptr && !std::strncmp(od[i].id,p,32))
             break;
-    return (i<MAX_OBJECTS ? i : -1);
+    return (i<opt_objects ? i : -1);
 }
 
 /* オブジェを移動させる   */

@@ -2,6 +2,7 @@
 /*  Phantasmal Island ( Dungeon Master )  1994-5(C)b-Yak-38 */
 
 #include  <array>
+#include  <vector>
 #include  <cstddef>
 #include  <cstdio>
 #include  <cstdlib>
@@ -456,11 +457,11 @@ int use_charge(int n, ItemData *id)
 int charge_appear(int n, ItemData *id)
 {
   int    j, k, m;
-  std::array<int, MAX_ENEMIES> cbuf;
+  std::vector<int> cbuf(opt_enemies);
 
   /* m は一致した定義の数合計だが、この後使われない (元のまま)。 */
   k = m = 0;
-  for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+  for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
     if ((ed_o[j].apc == 3) && ed_o[j].apnm == id->name) {
       cbuf[j] = -1;
       m += ed_o[j].nm;    /* 数合計 */
@@ -476,7 +477,7 @@ int charge_appear(int n, ItemData *id)
     return (0);
   }
   for (j = MAX_NTTYS; j < enmax; j++) {
-    if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+    if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
       /* 実体があれば消滅させる (戻り値は使わない)。 */
       clear_enemy_instance(j);
       cd[j].wt = fsps(80, ed_o[cd[j].et].apt, 990000);
@@ -490,9 +491,9 @@ int charge_appear(int n, ItemData *id)
 int charge_disappear(int n, ItemData *id)
 {
   int    j, k;
-  std::array<int, MAX_ENEMIES> cbuf;
+  std::vector<int> cbuf(opt_enemies);
 
-  for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+  for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
     if ((ed_o[j].apc == 3) && ed_o[j].apdm == id->name) {
       cbuf[j] = -1;
     } else {
@@ -501,7 +502,7 @@ int charge_disappear(int n, ItemData *id)
   }
   k = 0;
   for (j = MAX_NTTYS; j < enmax; j++) {
-    if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+    if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
       if (clear_enemy_instance(j))
         k++;
       cd[j].wt = 0;

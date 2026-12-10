@@ -1134,7 +1134,7 @@ int jb_rate(int job, int slot)
 
 static int jb_chrex_get(int n, const char *key)
 {
-  if (n < 0 || n >= MAX_NTTYS + MAX_ENEMIES)
+  if (n < 0 || n >= MAX_NTTYS + opt_enemies)
     return 0;
   std::size_t klen = std::strlen(key);
   for (CHRExData *e = cd[n].extension; e != nullptr; e = e->next) {
@@ -1148,7 +1148,7 @@ static int jb_chrex_get(int n, const char *key)
 
 static void jb_chrex_set(int n, const char *key, int v)
 {
-  if (n < 0 || n >= MAX_NTTYS + MAX_ENEMIES)
+  if (n < 0 || n >= MAX_NTTYS + opt_enemies)
     return;
   std::size_t klen = std::strlen(key);
   CHRExData **pp = &cd[n].extension;

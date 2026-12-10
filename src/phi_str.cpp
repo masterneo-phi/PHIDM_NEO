@@ -398,7 +398,7 @@ char *dmprintf(int n, int m, char *buf, int len, char *frm, ...)
 {
   /* n / m がキャラ数の範囲外だとハンドラが cd[] の外を引く (c-bugs 4-53) */
   if (buf == NULL || frm == NULL || n < 0 || m < 0 || len <= 0
-      || n >= MAX_NTTYS + MAX_ENEMIES || m >= MAX_NTTYS + MAX_ENEMIES)
+      || n >= MAX_NTTYS + opt_enemies || m >= MAX_NTTYS + opt_enemies)
     return NULL;
 
   va_list argp;
