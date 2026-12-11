@@ -23,8 +23,18 @@
 #endif
 #ifdef PHI_STRLCPY_DECL
 #include <cstddef>
+/* bsd/ 実装の定義側リンケージに合わせる。MinGW では bsd/ 側の
+   extern "C" 宣言が定義に C リンケージを与える。一方 glibc 2.38
+   未満では <string.h> に宣言が無く定義は C++ リンケージになるため、
+   宣言も通常の C++ 宣言にする (extern "C" だと Rocky Linux 9 等で
+   リンクエラーになる)。 */
+#if defined(__MINGW32__)
 extern "C" size_t strlcpy(char *dst, const char *src, size_t siz);
 extern "C" size_t strlcat(char *dst, const char *src, size_t siz);
+#else
+size_t strlcpy(char *dst, const char *src, size_t siz);
+size_t strlcat(char *dst, const char *src, size_t siz);
+#endif
 #endif
 
 #define CPYSTR(d,s)  strlcpy((d),(s),sizeof(d))
