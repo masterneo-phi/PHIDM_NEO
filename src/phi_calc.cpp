@@ -86,6 +86,18 @@ int df_rate(int n)
     dfp = dfp * (100 + TCN_PROTECT(n)) / 100;
   else if (TCN_PROTECT(n) > 0)
     dfp = (100 - (100 - dfp) * (100 - TCN_PROTECT(n)) / 100);
+  if (variant_params.cross_dampen) {
+    /* 2003/01/03 Rogue add. MRP事前に計算し、DFPを半減補整＝MRPにより半減 */
+    /* 事前計算は装備値＋テクニック補整のみ (NEO 職業ボーナスは含めない) */
+    {
+      int mrp = (cd[n].aeq == nullptr ? 0 : cd[n].aeq->MRP);
+      if (TCN_SHELL(n) < 0)
+        mrp = mrp * (100 + TCN_SHELL(n)) / 100;
+      else if (TCN_SHELL(n) > 0)
+        mrp = (100 - (100 - mrp) * (100 - TCN_SHELL(n)) / 100);
+      dfp = dfp * (200 - mrp) / 200;
+    }
+  }
   return (dfp);
 }
 
@@ -98,6 +110,18 @@ int mr_rate(int n)
     mrp = mrp * (100 + TCN_SHELL(n)) / 100;
   else if (TCN_SHELL(n) > 0)
     mrp = (100 - (100 - mrp) * (100 - TCN_SHELL(n)) / 100);
+  if (variant_params.cross_dampen) {
+    /* 2003/01/03 Rogue add. DFP事前に計算し、MRPを半減補整＝DFPにより半減 */
+    /* 事前計算は装備値＋テクニック補整のみ (NEO 職業ボーナスは含めない) */
+    {
+      int dfp = (cd[n].aeq == nullptr ? 0 : cd[n].aeq->DFP);
+      if (TCN_PROTECT(n) < 0)
+        dfp = dfp * (100 + TCN_PROTECT(n)) / 100;
+      else if (TCN_PROTECT(n) > 0)
+        dfp = (100 - (100 - dfp) * (100 - TCN_PROTECT(n)) / 100);
+      mrp = mrp * (200 - dfp) / 200;
+    }
+  }
   return (mrp);
 }
 

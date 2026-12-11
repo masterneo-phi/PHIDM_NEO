@@ -420,7 +420,15 @@ if (opt_noskill) {
 if (opt_oldweapon) {
   dmg = dmg * (100 + special) / 100;
 } else if (opt_noskill) {
-  dmg = dmg * (100 + special * (tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2))) / 100; /* 剣(5倍),ブレード(等倍),その他(2倍)の技効果を加算 */
+  /* 係数は phi.variant の dmg_coef_* 定義。tp 別が優先、次に otp 別、
+     無ければ dmg_coef_default。既定は剣5・ブレード1・その他2・分母100
+     (Guran プリセットは牙3・拳5・その他2・分母150)。 */
+  int dmg_coef = variant_params.dmg_coef_default;
+  if (variant_params.dmg_coef_otp[otp / WT_PLACE] != PHI_VARIANT_COEF_NONE)
+    dmg_coef = variant_params.dmg_coef_otp[otp / WT_PLACE];
+  if (variant_params.dmg_coef_tp[tp / WT_PLACE] != PHI_VARIANT_COEF_NONE)
+    dmg_coef = variant_params.dmg_coef_tp[tp / WT_PLACE];
+  dmg = dmg * (100 + special * dmg_coef) / variant_params.dmg_denominator; /* 剣(5倍),ブレード(等倍),その他(2倍)の技効果を加算 */
 } else {
   /* change for weapon skill 20020501 */
   dmg *= (100 + special * ((tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2)) * ((5000.0 + skill_o)/10000.0))) / 100;
@@ -503,10 +511,16 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
      閾値式は NO_SKILL 版とスキル版で異なるため、ダイス側に加算して
      両分岐 (と oldweapon) に一様に効かせる。 */
   int jb_crit = (jb_job(as) == 3) ? jb_rate(3, 0) : 0;
+  /* クリティカル閾値の技評価は phi.variant の crit_* 定義
+     (既定 crit_add=1+special/10、crit_special=20+special)。 */
+  int crit_add = variant_params.crit_add_base
+                   + special / variant_params.crit_add_div;
+  int crit_special = variant_params.crit_special_base
+                       + special / variant_params.crit_special_div;
   /* change for technical criticalize 20000518 */
   /* change for defence against blade critical 20010703 */
   if (opt_oldweapon ? (hr + jb_crit >= (tp != WT_BLADE ? 99 : 95 - (cd[as].lv[LV_FIGHTER] / 150)))
-      : (opt_noskill ? (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) ) : (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )))
+      : (opt_noskill ? (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? crit_add : (5*crit_special*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) ) : (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? crit_add : (5*crit_special*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )))
   {
     dmprintf(as,ds, buf.data(), buf.size(),DMM_CRITICAL);
     write_companion(ds, as, buf.data(), 0);
@@ -1140,6 +1154,7 @@ char *special_com[16][13] =
   {"", "", "", "", "", "", "", "", "", "", "", "", ""}
 };
 
+
 namespace {
 
 /* 技の表示名。special_com と同じ並びで、spat_check() が使う。 */
@@ -1179,7 +1194,62 @@ constexpr std::array<std::array<const char *, 13>, 16> kSpecialAt =
   {"", "", "", "", "", "", "", "", "", "", "", "", ""}
 }};
 
+
 } // namespace
+
+/* phi.variant で定義される技テーブル (既定は通常表のコピー)。
+   コマンドは最大15バイト、技名は最大127バイト。 */
+char variant_special_com[16][13][16];
+char variant_special_at[16][13][128];
+
+void variant_init_defaults(void)
+{
+  int i, j;
+  std::memset(&variant_params, 0, sizeof(variant_params));
+  variant_params.dr_multiplier = 10;
+  variant_params.dr_complexity_bonus = 0;
+  variant_params.cross_dampen = 0;
+  variant_params.dmg_denominator = 100;
+  variant_params.dmg_coef_default = 2;
+  for (i = 0; i < 16; i++) {
+    variant_params.dmg_coef_tp[i] = PHI_VARIANT_COEF_NONE;
+    variant_params.dmg_coef_otp[i] = PHI_VARIANT_COEF_NONE;
+    variant_params.tech_disable[i] = 0;
+  }
+  variant_params.dmg_coef_tp[WT_SWORD / WT_PLACE] = 5;
+  variant_params.dmg_coef_otp[WT_BLADE / WT_PLACE] = 1;
+  variant_params.crit_add_base = 1;
+  variant_params.crit_add_div = 10;
+  variant_params.crit_special_base = 20;
+  variant_params.crit_special_div = 1;
+  variant_params.degrade_atp_num = 15;
+  variant_params.degrade_atp_den = 16;
+  variant_params.degrade_er_num = 7;
+  variant_params.degrade_er_den = 8;
+  for (i = 0; i < 4; i++)
+    std::strcpy(variant_params.ae_saga[i], "Saga");
+  for (i = 0; i < 16; i++)
+    for (j = 0; j < 13; j++) {
+      /* 通常表の一部行は13件未満で残りが nullptr */
+      std::strncpy(variant_special_com[i][j],
+                   special_com[i][j] ? special_com[i][j] : "", 
+                   sizeof(variant_special_com[i][j]) - 1);
+      variant_special_com[i][j][sizeof(variant_special_com[i][j]) - 1] = '\0';
+      std::strncpy(variant_special_at[i][j],
+                   kSpecialAt[i][j] ? kSpecialAt[i][j] : "", 
+                   sizeof(variant_special_at[i][j]) - 1);
+      variant_special_at[i][j][sizeof(variant_special_at[i][j]) - 1] = '\0';
+    }
+}
+
+/* 現在有効な技表の先頭コマンド長 (skillup_weapon 用)。
+   tech_disable の武器種は 0。 */
+int special_com_top_len(int tp)
+{
+  if (variant_params.tech_disable[tp])
+    return (0);
+  return ((int) std::strlen(variant_special_com[tp][0]));
+}
 
 int spat_check(char *com, int tp, char *str, int len, int skill)
 {
@@ -1203,11 +1273,28 @@ if (!opt_noskill) {
      実パターンが無ければ末尾の空欄で break する。その場合 dr は
      0 のままで、技名だけが str へ写る (呼び出し側は special が
      0 のとき使わない)。 */
+  /* 技表と dr は phi.variant の定義 (既定は通常表、dr=長さx10)。
+     tech_disable の武器種は技が出ない。 */
+  if (variant_params.tech_disable[tp]) {
+    if (len > 0)
+      str[0] = '\0';
+    return (0);
+  }
   for (i = 0; i < 13; i++)
-    if (!std::strncmp(buf.data(), special_com[tp][i], (j=std::strlen(special_com[tp][i]))) && (opt_noskill || j<=skill))
+    if (!std::strncmp(buf.data(), variant_special_com[tp][i],
+                      (j = (int) std::strlen(variant_special_com[tp][i])))
+        && (opt_noskill || j <= skill))
     {
-      strlcpy(str, kSpecialAt[tp][i],len);
-      dr = std::strlen(special_com[tp][i]) * 10;
+      strlcpy(str, variant_special_at[tp][i], len);
+      dr = j * variant_params.dr_multiplier;
+      /* 複雑度ボーナス: コマンドの文字が変わるたびに加算
+         (Guran プリセットでは +15) */
+      for (j = 2; j < (int) std::strlen(variant_special_com[tp][i]); j++) {
+        if (variant_special_com[tp][i][j-1]
+            != variant_special_com[tp][i][j]) {
+          dr += variant_params.dr_complexity_bonus;
+        }
+      }
       break;
     }
   return (dr);
@@ -1366,11 +1453,15 @@ int speed_degrade(ItemData *id)
   case IT_WEAPON:
     id->wp--;
     if (id->ATP > 0)
-      id->ATP = id->ATP * 15 / 16;
+      /* 劣化率は phi.variant の degrade_atp 定義 (既定 15/16) */
+      id->ATP = id->ATP * variant_params.degrade_atp_num
+                  / variant_params.degrade_atp_den;
     if (id->ATP <= 0)
       id->ATP = 1;
     if (id->ER > 0)
-      id->ER  = id->ER * 7 / 8;
+      /* 劣化率は phi.variant の degrade_er 定義 (既定 7/8) */
+      id->ER  = id->ER * variant_params.degrade_er_num
+                  / variant_params.degrade_er_den;
     break;
   case IT_FOOD:
     id->wp--;

@@ -1146,6 +1146,36 @@ extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) 
 extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
 extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既定 MAX_ENEMIES) */
 extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
+/* 変種定義ファイル phi.variant のパラメーター (第8段階)。
+   ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
+   特殊DMのため対象外。技テーブルは variant_special_com /
+   variant_special_at (phi_attack.cpp) に読み込む。 */
+#define PHI_VARIANT_NAME_MAX 128
+#define PHI_VARIANT_COEF_NONE (-9999)
+struct PhiVariantParams {
+  char name[PHI_VARIANT_NAME_MAX]; /* バナーの改造名 (空なら無し) */
+  int dr_multiplier;        /* dr = コマンド長 x これ + 複雑度ボーナス */
+  int dr_complexity_bonus;  /* コマンドの文字が変わるたびの加算 */
+  int cross_dampen;         /* DFP/MRP 相互半減 (0/1) */
+  int dmg_denominator;      /* NoSkill ダメージ式の分母 */
+  int dmg_coef_default;     /* 係数の既定 */
+  int dmg_coef_tp[16];      /* tp (実効武器種) 別の係数、NONE=未指定 */
+  int dmg_coef_otp[16];     /* otp (元の武器種) 別の係数、NONE=未指定 */
+  int crit_add_base;        /* crit_add = base + special/div */
+  int crit_add_div;
+  int crit_special_base;    /* crit_special = base + special/div */
+  int crit_special_div;
+  int degrade_atp_num;      /* speed_degrade 武器 ATP 劣化率 分子/分母 */
+  int degrade_atp_den;
+  int degrade_er_num;       /* speed_degrade 武器 ER 劣化率 分子/分母 */
+  int degrade_er_den;
+  int tech_disable[16];     /* 武器種別の技無効化 */
+  char ae_saga[4][16];      /* Saga系属性名 (AE 20..23) */
+};
+extern PhiVariantParams variant_params;
+extern char variant_special_com[16][13][16];
+extern char variant_special_at[16][13][128];
+void variant_init_defaults(void);
 const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */

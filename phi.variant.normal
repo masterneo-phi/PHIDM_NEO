@@ -1,0 +1,72 @@
+# phi.variant -- 変種定義ファイル (世界フォルダに置く)
+# 改造名・技テーブル・数値パラメーターを定義します。
+# このファイルが無い場合は通常DMの既定で起動します。
+# 部分的に書かれた場合は、書かれていない項目は通常DMの既定値です。
+# # で始まる行はコメント。不正な行・値は警告ログを出して既定値で続行します。
+# 文字コードは他の世界データと同じ CP932 (Shift_JIS) です。
+
+# 通常DMプリセット (既定値そのまま。改造名なし)
+
+name=
+dr_multiplier=10
+dr_complexity_bonus=0
+cross_dampen=0
+# NoSkill時のダメージ式: dmg x (100 + special x 係数) / dmg_denominator
+dmg_denominator=100
+dmg_coef_default=2
+dmg_coef_tp_sword=5
+dmg_coef_otp_blade=1
+# クリティカル: crit_add = crit_add_base + special/crit_add_div
+#             crit_special = crit_special_base + special/crit_special_div
+crit_add_base=1
+crit_add_div=10
+crit_special_base=20
+crit_special_div=1
+# speed_degrade 時の武器劣化率 (分子/分母)
+degrade_atp=15/16
+degrade_er=7/8
+# 技を無効化する武器種 (カンマ区切り、無しは空)
+tech_disable=
+# Saga系属性名 (AE 20..23)
+ae_saga1=Saga
+ae_saga2=Saga
+ae_saga3=Saga
+ae_saga4=Saga
+
+[techniques]
+# 武器種: 技コマンドを | 区切りで最大13件 (空欄可)
+fist: AFBLRRL | AFBRLLR | AFBFB | AFB | AF
+sword: AFBrlFBlr | AFBlrFBrl | Alrrllr | Arllrrl | AFFFF | Alrrl | Arllr | AFF | Alr | Arl | AF | Al | Ar
+blade: Allll | Arrrr | All | Arr | Al | Ar
+stinger: AFBFB | AFB | AF
+spear: AFFFF | AFF | AF
+axe: AFFFF | Allll | Arrrr | AFF | All | Arr | AF | Al | Ar
+hammer: Allll | Arrrr | All | Arr | Al | Ar
+whip: Alrrllr | Arllrrl | Alrrl | Arllr | Alr | Arl
+fang: AFFFF | AFF | AF
+wide: AFLRRL | AFRLLR
+around: AFLBR | AFRBL | Arrrr | Allll
+w11: 
+w12: 
+w13: 
+w14: 
+w15: 
+
+[technique_names]
+# 武器種: 技名を | 区切りで最大13件 (空欄可)
+fist: Illusion flush | Illusion flush | Double Impact smash | Impact smash | Straight smash
+sword: 9-headed dragon crush | 9-headed dragon crush | Sigma slash | Sigma slash | Omega blast | Z-slash | Z-slash | Buster charge | Double slash | Double slash | Head crush | Side slash | Side slash
+blade: Full moon slash | Full moon slash | Crescent slash | Crescent slash | Side slash | Side slash
+stinger: Lightning thrust | Sonic thrust | Hard thrust
+spear: Meteo strike | Thruster charge | Hard thrust
+axe: Omega blast | Berserker brandish | Berserker brandish | Buster charge | Rolling crush | Rolling crush | Head crush | Arm crush | Arm crush
+hammer: Berserker brandish | Berserker brandish | Rolling crush | Rolling crush | Arm crush | Arm crush
+whip: Avalanche rush | Avalanche rush | Snake shot | Snake shot | Wave shot | Wave shot
+fang: Fang crush | Crusher fang | Dragon fang
+wide: Trihorn | Trihorn
+around: Typhoon | Typhoon | Tornado | Tornado
+w11: 
+w12: 
+w13: 
+w14: 
+w15: 

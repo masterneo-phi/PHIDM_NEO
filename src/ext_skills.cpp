@@ -10,6 +10,7 @@
 #include "phi_dm.h"
 #include "ext_skills.h"
 #include "phi_calc.h"
+#include "phi_attack.h"
 #include "phi_name.h"
 #include "phi_data.h"
 #include "phi_magic.h"
@@ -455,7 +456,7 @@ int status_skills(int n,char *p)
 	return (0);
 }
 
-extern char *special_com[16][13];
+/* 技表は変種で切り替わるため、長さは phi_attack.cpp 側で引く。 */
 
 int check_lvup_pc(int n,int m)
 {
@@ -521,7 +522,7 @@ int skillup_weapon(int n,int m,int type,int sp)
   limit = 10 + sp;
   if (type == WT_WIDE || type == WT_AROUND)
     limit = 50;
-  if (std::strlen(special_com[type][0]) == sp / 10)  /* 0番が最長… */
+  if (special_com_top_len(type) == sp / 10)  /* 0番が最長… */
     limit = 99;
 
   /* 同じ武器を使う相手なら相手の Skill LV が高い程上がり易い */

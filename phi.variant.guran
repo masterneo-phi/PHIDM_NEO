@@ -1,0 +1,74 @@
+# phi.variant -- 変種定義ファイル (世界フォルダに置く)
+# 改造名・技テーブル・数値パラメーターを定義します。
+# このファイルが無い場合は通常DMの既定で起動します。
+# 部分的に書かれた場合は、書かれていない項目は通常DMの既定値です。
+# # で始まる行はコメント。不正な行・値は警告ログを出して既定値で続行します。
+# 文字コードは他の世界データと同じ CP932 (Shift_JIS) です。
+
+# Guran プリセット (Rogue&Gifu 技強化版)
+
+name=/*color=green*/'Rogue&Gifu 技強化版'/*.*/
+dr_multiplier=25
+dr_complexity_bonus=15
+cross_dampen=1
+# NoSkill時のダメージ式: dmg x (100 + special x 係数) / dmg_denominator
+dmg_denominator=150
+dmg_coef_default=2
+dmg_coef_tp_sword=none
+dmg_coef_tp_fang=3
+dmg_coef_otp_blade=none
+dmg_coef_otp_fist=5
+# クリティカル: crit_add = crit_add_base + special/crit_add_div
+#             crit_special = crit_special_base + special/crit_special_div
+crit_add_base=5
+crit_add_div=20
+crit_special_base=20
+crit_special_div=2
+# speed_degrade 時の武器劣化率 (分子/分母)
+degrade_atp=15/16
+degrade_er=7/8
+# 技を無効化する武器種 (カンマ区切り、無しは空)
+tech_disable=
+# Saga系属性名 (AE 20..23)
+ae_saga1=Saga
+ae_saga2=Saga
+ae_saga3=Saga
+ae_saga4=Saga
+
+[techniques]
+# 武器種: 技コマンドを | 区切りで最大13件 (空欄可)
+fist: AFFlrLRAB | AFBLRRL | AFBRLLR | AFAAAB | AFAAA | AbBF | AbFF | AFB | AFF | AF
+sword: AFBRLFBLRb | AFBrlFBlr | AFBlrFBrl | Alrrllr | Arllrrl | AFAAA | Alrrl | Arllr | AFF | Alr | Arl | Al | Ar
+blade: AlrllrrFAA | Alrlllrrr | ArlrlFFBB | Allllll | Arrrrrr | Allll | Arrrr | Alll | Arrr | All | Arr | AFAAA | AF
+stinger: ArrrrllllF | AFBFBFBFB | AFBFBFFB | AFBFBA | AFBAFB | AFAAA | AFBFB | AFBF | AF
+spear: AFFBFBFBFF | AFBFBBFFF | AFrrrr | AFllll | AFAAA | AFBF | Alll | Arrr | AFFF | AF
+axe: Arrrrllll | Allllrrrr | AFFFFAAA | Allll | Arrrr | AFFFF | Allrr | Arrll | AFA | All | Arr
+hammer: AFRrlLlrR | AFllllll | Alrrrrr | AFAAA | Arrrr | Allll | Arr | All
+whip: Abbllbrrb | AlrrlFlr | ArllrFrl | Alrrllr | Arllrrl | Alrrl | Arllr | Alr | Arl
+fang: AbbFLRRRL | AFBLRRL | AFBRLLR | AFAAAB | AFAAA | AbBF | AbFF | AFB | AFF | AF
+wide: AFBrlFBlr | AFBlrFBrl | Alrrllr | Arllrrl | AFFFF | Alrrl | Arllr | AFF | Alr | Arl | AF | Al | Ar
+around: AFrrrrrrrr | AFrrrrrrrr | Allllllll | Arrrrrrrr | Allll | Arrrr | All | Arr | Al | Ar
+w11: 
+w12: 
+w13: 
+w14: 
+w15: 
+
+[technique_names]
+# 武器種: 技名を | 区切りで最大13件 (空欄可)
+fist: /*color=red*//*style=bold*/奥義･裏八拾八式･神影/*.*/ | /*color=red*//*style=bold*/禁千弐百拾弐式･八稚女/*.*/ | /*color=red*//*style=bold*/禁千弐百拾弐式･裏八稚女/*.*/ | /*color=red*/真・掌破/*.*/ | /*color=red*/真・槌/*.*/ | /*color=red*/裏掌破/*.*/ | /*color=red*/裏槌/*.*/ | 掌破 | 追槌 | 槌
+sword: /*style=bold*//*color=+hp*/奥義･龍舞三段斬/*.*/ | /*style=bold*//*color=+hp*/九頭竜閃/*.*/ | /*style=bold*//*color=+hp*/九頭龍閃/*.*/ | /*color=+hp*/鬼焔/*.*/ | /*color=+hp*/裏焔/*.*/ | /*color=+hp*/烈光/*.*/ | /*color=+hp*/牙突/*.*/ | /*color=+hp*/裏牙突/*.*/ | /*color=+hp*/烈閃/*.*/ | /*color=+hp*/双竜/*.*/ | /*color=+hp*/双竜/*.*/ | 閃 | 閃
+blade: /*style=bold*//*color=cyan*/奥義･神天翔龍閃/*.*/ | /*style=bold*//*color=cyan*/天翔龍閃/*.*/ | /*style=bold*//*color=cyan*/神技龍閃/*.*/ | /*color=cyan*/一の太刀/*.*/ | /*color=cyan*/一の太刀/*.*/ | /*color=cyan*/月陰/*.*/ | /*color=cyan*/月陰/*.*/ | /*color=cyan*/夢想/*.*/ | /*color=cyan*/夢想/*.*/ | 右閃 | 左閃 | /*color=cyan*/烈閃/*.*/ | 斬
+stinger: /*color=magenta*//*style=bold*/奥義･羅刹･紫陽花/*.*/ | /*color=magenta*//*style=bold*/桜吹雪/*.*/ | /*color=magenta*/四方縛・陰/*.*/ | /*color=magenta*/四方縛・陽/*.*/ | /*color=magenta*/烈炎/*.*/ | /*color=magenta*/居合/*.*/ | /*color=magenta*/縛/*.*/ | /*color=magenta*/穿/*.*/ | 閃
+spear: /*color=red*//*style=bold*/奥義･禁技･時空滅殺衝/*.*/ | /*color=blue*//*style=bold*/尖衝・蛟/*.*/ | /*color=blue*/纏衝・新月/*.*/ | /*color=blue*/纏衝・満月/*.*/ | /*color=blue*/尖衝・イズナ/*.*/ | /*color=blue*/朧車･突/*.*/ | /*color=blue*/左風車/*.*/ | /*color=blue*/右風車/*.*/ | /*color=blue*/三段突/*.*/ | 突
+axe: /*color=+hp*//*style=bold*/奥義・大地烈・滅/*.*/ | /*color=+hp*//*style=bold*/奥義・大地烈・殺/*.*/ | /*color=+hp*/地烈破断/*.*/ | /*color=+hp*/地烈/*.*/ | /*color=+hp*/裏地烈/*.*/ | /*color=+hp*/死閃 | /*color=+hp*/頚椎殺/*.*/ | /*color=+hp*/裏頚椎殺/*.*/ | /*color=+hp*/不動/*.*/ | 断 | 断
+hammer: /*color=+hp*//*style=bold*/奥義・猛撃槌/*.*/ | /*color=red*//*style=bold*/爆裂槌撃/*.*/ | /*color=red*//*style=bold*/完全破壊/*.*/ | /*color=red*//*size=large*/ホームラン/*.*/ | /*color=red*/破砕/*.*/ | /*color=red*/裏破砕/*.*/ | 砕 | 砕
+whip: /*style=bold*/奥義･裏女王鞭・/*color=magenta*/愛縛/*.*/ | /*style=bold*/女王鞭・/*color=magenta*/淫/*.*/ | /*style=bold*/女王鞭・/*color=magenta*/惑/*.*/ | /*color=magenta*/女王鞭/*.*/ | /*color=magenta*/女王鞭/*.*/ | /*color=magenta*/緊縛/*.*/ | /*color=magenta*/絞首/*.*/ | 教鞭 | 強鞭
+fang: /*color=cyan*//*style=bold*/奥義･飛翔竜穿牙/*.*/ | /*color=cyan*//*style=bold*/絶・天狼抜刀牙/*.*/ | /*color=cyan*//*style=bold*/絶・天狼抜刀牙/*.*/ | /*color=cyan*/真 天狼牙/*.*/ | /*color=cyan*/真 天狼爪/*.*/ | /*color=cyan*/闇狼牙/*.*/ | /*color=cyan*/闇狼爪/*.*/ | /*color=cyan*/天狼牙/*.*/ | /*color=cyan*/天狼爪/*.*/ | 鋭牙
+wide: /*style=bold*//*color=red*/火産霊神/*.*/ | /*style=bold*//*color=red*/火産霊神/*.*/ | /*color=red*/神速の一閃/*.*/ | /*color=red*/神速の一閃/*.*/ | /*color=red*/烈光/*.*/ | /*color=red*/牙突/*.*/ | /*color=red*/牙突/*.*/ | /*color=red*/烈閃/*.*/ | /*color=red*/双竜/*.*/ | /*color=red*/双竜/*.*/ | 旋風 | 閃 | 閃
+around: /*style=bold*//*color=blue*/回転剣舞/*.*/ | /*style=bold*//*color=blue*/回転剣舞/*.*/ | /*color=blue*/神速の一閃/*.*/ | /*color=blue*/神速の一閃/*.*/ | /*color=blue*/月陰/*.*/ | /*color=blue*/月陰/*.*/ | /*color=blue*/夢想/*.*/ | /*color=blue*/夢想/*.*/ | 閃 | 閃
+w11: 
+w12: 
+w13: 
+w14: 
+w15: 

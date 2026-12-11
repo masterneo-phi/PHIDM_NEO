@@ -76,14 +76,25 @@ int    opt_oldweapon = 0; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
 int    opt_c_backup = C_BACKUP; /* phi.opt の c_backup=N で上書き */
 int    opt_enemies = MAX_ENEMIES; /* phi.opt の enemies=N で上書き */
 int    opt_objects = MAX_OBJECTS; /* phi.opt の objects=N で上書き */
+PhiVariantParams variant_params; /* variant_init_defaults() で既定値を入れる */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
    opt_lang_en のとき末尾に " (English)" を付ける
    (旧 SKILL_VER マクロのコンパイル時連結の実行時版)。 */
 const char *phi_version()
 {
-  static char ver_buf[256];
-  snprintf(ver_buf, sizeof(ver_buf), "%s%s%s", PHI_VERSION,
+  static char ver_buf[512];
+  /* 変種バナー (第8段階)。旧変種ビルドの DMM_DISP_VERSION 末尾と
+     同じ文面を、版文字列側で実行時に付ける。 */
+  /* 改造名は phi.variant の name= 定義から。無ければ表示しない。 */
+  static char variant_segment[PHI_VARIANT_NAME_MAX + 2];
+  const char *variant = "";
+  if (variant_params.name[0] != '\0') {
+    snprintf(variant_segment, sizeof(variant_segment), " %s",
+             variant_params.name);
+    variant = variant_segment;
+  }
+  snprintf(ver_buf, sizeof(ver_buf), "%s%s%s%s", PHI_VERSION, variant,
            opt_noskill ? " (No Skill)" : "",
            opt_lang_en ? " (English)" : "");
   return (ver_buf);

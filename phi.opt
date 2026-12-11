@@ -5,6 +5,13 @@
 # ファイルが無い場合、またはキーが無い場合は従来の出荷既定
 # (Skill・日本語・単一ログ、enemies=1024、objects=2048) で動きます。
 
+
+
+# 変種 (通常/Kuzu/Guran) は phi.opt ではなく phi.variant で定義します。
+# プリセット phi.variant.normal / .kuzu / .guran のうち使うものを
+# 世界フォルダへ phi.variant という名前でコピーしてください。
+# phi.variant が無ければ通常DMの既定で起動します。
+
 # NoSkill 動作にする (1=有効)。無指定では Skill 動作。
 noskill=1
 

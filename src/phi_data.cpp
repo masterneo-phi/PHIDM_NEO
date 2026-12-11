@@ -3565,6 +3565,282 @@ static void load_phi_opt()
   }
 }
 
+
+/* 変種定義ファイル phi.variant を読む (第8段階)。
+   改造名・技テーブル・数値パラメーターの「定義」で、ファイルが
+   無ければ通常DMの既定値のまま。部分定義では書かれていない項目は
+   既定値。不正な行・値は警告ログを出して既定値で続行する。
+   書式:
+     name=<改造名 (色タグ可、上限127バイト)>
+     dr_multiplier / dr_complexity_bonus / cross_dampen
+     dmg_denominator / dmg_coef_default
+     dmg_coef_tp_<武器種> / dmg_coef_otp_<武器種>  (値 none で未指定に戻す)
+     crit_add_base / crit_add_div / crit_special_base / crit_special_div
+     degrade_atp=<分子>/<分母> / degrade_er=<分子>/<分母>
+     tech_disable=<武器種,武器種,...>
+     ae_saga1..4=<属性名 (上限15バイト)>
+     [techniques]       武器種: コマンド | コマンド | ... (最大13件、各15バイト)
+     [technique_names]  武器種: 技名 | 技名 | ... (最大13件、各127バイト)
+   武器種名: fist sword blade stinger spear axe hammer whip fang
+             wide around w11 w12 w13 w14 w15 (番号 0..15 でも可) */
+static const char *variant_weapon_names[16] = {
+  "fist", "sword", "blade", "stinger", "spear", "axe", "hammer",
+  "whip", "fang", "wide", "around", "w11", "w12", "w13", "w14", "w15"
+};
+
+static void variant_warn(int lineno, const char *what)
+{
+  std::array<char, 256> msg;
+  snprintf(msg.data(), msg.size(),
+           "phi.variant: warning: line %d: %s (ignored, default kept)",
+           lineno, what);
+  log_print(msg.data());
+}
+
+static char *variant_trim(char *p)
+{
+  char *end;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  end = p + std::strlen(p);
+  while (end > p && (end[-1] == ' ' || end[-1] == '\t'
+                     || end[-1] == '\r' || end[-1] == '\n'))
+    *--end = '\0';
+  return (p);
+}
+
+static int variant_weapon_index(const char *name)
+{
+  int i;
+  char *end;
+  long v;
+  for (i = 0; i < 16; i++)
+    if (!std::strcmp(name, variant_weapon_names[i]))
+      return (i);
+  v = std::strtol(name, &end, 10);
+  if (end != name && *end == '\0' && v >= 0 && v < 16)
+    return ((int) v);
+  return (-1);
+}
+
+/* 整数値を読む。成功したら *out に入れて 1、失敗は 0。 */
+static int variant_parse_int(const char *p, int lo, int hi, int *out)
+{
+  char *end;
+  long v = std::strtol(p, &end, 10);
+  if (end == p || *end != '\0' || v < lo || v > hi)
+    return (0);
+  *out = (int) v;
+  return (1);
+}
+
+static void load_phi_variant()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int lineno = 0;
+  int section = 0; /* 0=params, 1=techniques, 2=technique_names */
+
+  fp = std::fopen("phi.variant", "rb");
+  if (fp == nullptr)
+    return; /* 無ければ通常DMの既定 */
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    char *p = variant_trim(line.data());
+    char *eq, *key, *val;
+    lineno++;
+    if (*p == '\0' || *p == '#')
+      continue;
+    if (*p == '[') {
+      if (!std::strcmp(p, "[techniques]"))
+        section = 1;
+      else if (!std::strcmp(p, "[technique_names]"))
+        section = 2;
+      else if (!std::strcmp(p, "[params]"))
+        section = 0;
+      else
+        variant_warn(lineno, "unknown section");
+      continue;
+    }
+    if (section != 0) {
+      /* 技テーブル行: 武器種: 項目 | 項目 | ... */
+      char *colon = std::strchr(p, ':');
+      int wi, idx;
+      char *rest, *tok;
+      if (colon == nullptr) {
+        variant_warn(lineno, "table row without ':'");
+        continue;
+      }
+      *colon = '\0';
+      wi = variant_weapon_index(variant_trim(p));
+      if (wi < 0) {
+        variant_warn(lineno, "unknown weapon type in table row");
+        continue;
+      }
+      rest = colon + 1;
+      idx = 0;
+      /* 行全体を上書きする: 書かれていない後半は空欄になる */
+      {
+        int j;
+        for (j = 0; j < 13; j++) {
+          if (section == 1)
+            variant_special_com[wi][j][0] = '\0';
+          else
+            variant_special_at[wi][j][0] = '\0';
+        }
+      }
+      for (tok = std::strtok(rest, "|"); tok != nullptr;
+           tok = std::strtok(nullptr, "|")) {
+        char *entry = variant_trim(tok);
+        if (idx >= 13) {
+          variant_warn(lineno, "too many table entries (max 13)");
+          break;
+        }
+        if (section == 1) {
+          if ((int) std::strlen(entry)
+              >= (int) sizeof(variant_special_com[wi][idx]))
+            variant_warn(lineno, "technique command too long (max 15 bytes)");
+          snprintf(variant_special_com[wi][idx],
+                   sizeof(variant_special_com[wi][idx]), "%s", entry);
+        } else {
+          if ((int) std::strlen(entry)
+              >= (int) sizeof(variant_special_at[wi][idx]))
+            variant_warn(lineno, "technique name too long (max 127 bytes)");
+          snprintf(variant_special_at[wi][idx],
+                   sizeof(variant_special_at[wi][idx]), "%s", entry);
+        }
+        idx++;
+      }
+      continue;
+    }
+    eq = std::strchr(p, '=');
+    if (eq == nullptr) {
+      variant_warn(lineno, "line without '='");
+      continue;
+    }
+    *eq = '\0';
+    key = variant_trim(p);
+    val = variant_trim(eq + 1);
+    if (!std::strcmp(key, "name")) {
+      if ((int) std::strlen(val) >= PHI_VARIANT_NAME_MAX)
+        variant_warn(lineno, "name too long (max 127 bytes)");
+      snprintf(variant_params.name, sizeof(variant_params.name),
+               "%s", val);
+    } else if (!std::strcmp(key, "dr_multiplier")) {
+      if (!variant_parse_int(val, 0, 1000,
+                             &variant_params.dr_multiplier))
+        variant_warn(lineno, "bad dr_multiplier");
+    } else if (!std::strcmp(key, "dr_complexity_bonus")) {
+      if (!variant_parse_int(val, 0, 1000,
+                             &variant_params.dr_complexity_bonus))
+        variant_warn(lineno, "bad dr_complexity_bonus");
+    } else if (!std::strcmp(key, "cross_dampen")) {
+      int v;
+      if (!variant_parse_int(val, 0, 1, &v))
+        variant_warn(lineno, "bad cross_dampen");
+      else
+        variant_params.cross_dampen = v;
+    } else if (!std::strcmp(key, "dmg_denominator")) {
+      if (!variant_parse_int(val, 1, 100000,
+                             &variant_params.dmg_denominator))
+        variant_warn(lineno, "bad dmg_denominator");
+    } else if (!std::strcmp(key, "dmg_coef_default")) {
+      if (!variant_parse_int(val, -100, 1000,
+                             &variant_params.dmg_coef_default))
+        variant_warn(lineno, "bad dmg_coef_default");
+    } else if (!std::strncmp(key, "dmg_coef_tp_", 12)
+               || !std::strncmp(key, "dmg_coef_otp_", 13)) {
+      int is_tp = !std::strncmp(key, "dmg_coef_tp_", 12);
+      int wi = variant_weapon_index(key + (is_tp ? 12 : 13));
+      int *slot;
+      if (wi < 0) {
+        variant_warn(lineno, "unknown weapon type in dmg_coef key");
+        continue;
+      }
+      slot = is_tp ? &variant_params.dmg_coef_tp[wi]
+                   : &variant_params.dmg_coef_otp[wi];
+      if (!std::strcmp(val, "none"))
+        *slot = PHI_VARIANT_COEF_NONE;
+      else if (!variant_parse_int(val, -100, 1000, slot))
+        variant_warn(lineno, "bad dmg_coef value");
+    } else if (!std::strcmp(key, "crit_add_base")) {
+      if (!variant_parse_int(val, -1000, 1000,
+                             &variant_params.crit_add_base))
+        variant_warn(lineno, "bad crit_add_base");
+    } else if (!std::strcmp(key, "crit_add_div")) {
+      if (!variant_parse_int(val, 1, 1000,
+                             &variant_params.crit_add_div))
+        variant_warn(lineno, "bad crit_add_div");
+    } else if (!std::strcmp(key, "crit_special_base")) {
+      if (!variant_parse_int(val, -1000, 1000,
+                             &variant_params.crit_special_base))
+        variant_warn(lineno, "bad crit_special_base");
+    } else if (!std::strcmp(key, "crit_special_div")) {
+      if (!variant_parse_int(val, 1, 1000,
+                             &variant_params.crit_special_div))
+        variant_warn(lineno, "bad crit_special_div");
+    } else if (!std::strcmp(key, "degrade_atp")
+               || !std::strcmp(key, "degrade_er")) {
+      int is_atp = !std::strcmp(key, "degrade_atp");
+      char *slash = std::strchr(val, '/');
+      int num, den;
+      if (slash == nullptr) {
+        variant_warn(lineno, "degrade rate must be num/den");
+        continue;
+      }
+      *slash = '\0';
+      if (!variant_parse_int(variant_trim(val), 0, 1000, &num)
+          || !variant_parse_int(variant_trim(slash + 1), 1, 1000, &den)) {
+        variant_warn(lineno, "bad degrade rate");
+        continue;
+      }
+      if (is_atp) {
+        variant_params.degrade_atp_num = num;
+        variant_params.degrade_atp_den = den;
+      } else {
+        variant_params.degrade_er_num = num;
+        variant_params.degrade_er_den = den;
+      }
+    } else if (!std::strcmp(key, "tech_disable")) {
+      int i;
+      char *tok;
+      for (i = 0; i < 16; i++)
+        variant_params.tech_disable[i] = 0;
+      if (*val != '\0') {
+        for (tok = std::strtok(val, ","); tok != nullptr;
+             tok = std::strtok(nullptr, ",")) {
+          int wi = variant_weapon_index(variant_trim(tok));
+          if (wi < 0)
+            variant_warn(lineno, "unknown weapon type in tech_disable");
+          else
+            variant_params.tech_disable[wi] = 1;
+        }
+      }
+    } else if (!std::strncmp(key, "ae_saga", 7)
+               && key[7] >= '1' && key[7] <= '4' && key[8] == '\0') {
+      int idx = key[7] - '1';
+      if ((int) std::strlen(val)
+          >= (int) sizeof(variant_params.ae_saga[idx]))
+        variant_warn(lineno, "ae_saga name too long (max 15 bytes)");
+      snprintf(variant_params.ae_saga[idx],
+               sizeof(variant_params.ae_saga[idx]), "%s", val);
+    } else {
+      variant_warn(lineno, "unknown key");
+    }
+  }
+  std::fclose(fp);
+  {
+    std::array<char, 512> msg;
+    snprintf(msg.data(), msg.size(),
+             "phi.variant: loaded name=%s dr_multiplier=%d "
+             "dr_complexity_bonus=%d cross_dampen=%d",
+             variant_params.name[0] ? variant_params.name : "(none)",
+             variant_params.dr_multiplier,
+             variant_params.dr_complexity_bonus,
+             variant_params.cross_dampen);
+    log_print(msg.data());
+  }
+}
+
 /* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
    書き込みできないデータのまま起動して保存の段で止まったり
    しないように、データを読み込む前に確かめる。 */
@@ -3580,6 +3856,8 @@ void startup_data_check()
 
   /* 世界のオプション (phi.opt) を、データの読み込みより前に読む */
   load_phi_opt();
+  variant_init_defaults();
+  load_phi_variant();
 
   /* 世界の大きさの決定 (サイズフリー化試作)。phi.dd の先頭行の
      幅とグリッド行数から world_w / world_h を決める。確保上限

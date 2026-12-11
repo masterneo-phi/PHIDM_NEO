@@ -29,7 +29,16 @@
 char   debug_buf[256];
 #endif
 
-#include "phi_name.h"
+#include "phi_name.h"
+
+/* 属性名の参照。Saga 系 (20..23) は phi.variant の ae_saga1..4
+   定義を使う (既定は "Saga")。 */
+static const char *ae_name_of(int ae)
+{
+  if (ae >= 20 && ae <= 23)
+    return (variant_params.ae_saga[ae - 20]);
+  return (ae_name[ae]);
+}
 
 extern int px[];
 extern int py[];
@@ -1033,7 +1042,7 @@ if (opt_noskill) {
     fprintf(fp, "  ATP   : %3i \n", (cd[i].weq != nullptr ? cd[i].weq->ATP : 0));
     fprintf(fp, "  ATT Fn: %s \n", fn_name[cd[i].afn]);
     if(cd[i].weq != nullptr && ((cd[i].weq->type & IT_MASK) == IT_WEAPON))
-      fprintf(fp, "  Effect: %s \n", ae_name[cd[i].weq->AE]);
+      fprintf(fp, "  Effect: %s \n", ae_name_of(cd[i].weq->AE));
     fprintf(fp, "  DFP   : %3i \n", (cd[i].aeq != nullptr ? cd[i].aeq->DFP : 0));
     fprintf(fp, "  MRP   : %3i \n", (cd[i].aeq != nullptr ? cd[i].aeq->MRP : 0));
     /* IT_ARMOR でないものは、鎧として着ることができない */
@@ -2335,13 +2344,13 @@ void create_item(int n, int in1)
           : AE_NONE);
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_FOOD:
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_RESOURCE:
@@ -2425,7 +2434,7 @@ void create_item(int n, int in1)
   in2 = i;
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_JEWEL:
@@ -2720,7 +2729,7 @@ void create_item(int n, int in1)
           : AE_NONE);
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_FOOD:
@@ -3070,10 +3079,10 @@ if (opt_noskill) {
 }
       check_write(n, buf);
 if (opt_noskill) {
-        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name[id->AE]);
+        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name_of(id->AE));
 } else {
       if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0))
-        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name[id->AE]);
+        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name_of(id->AE));
       else
         CPYSTR(buf, " Effect : ???? \n");
 }
@@ -3368,7 +3377,7 @@ if (!opt_noskill) {
       detect_fn(n, cd[m].afn, cd[n].dfn, " ATT Fn: %s \n");
       if (cd[m].weq != nullptr)
   if ((cd[m].weq->type & IT_MASK) == IT_WEAPON) {
-    snprintf(buf, sizeof(buf), " Effect: %s \n", ae_name[cd[m].weq->AE]);
+    snprintf(buf, sizeof(buf), " Effect: %s \n", ae_name_of(cd[m].weq->AE));
     check_write(n, buf);
   }
     }
