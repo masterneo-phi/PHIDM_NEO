@@ -364,7 +364,7 @@ int use_item(int n, int in)
       i = cd[n].id[in].op[1];
       i = (i - (i % 10)) / 10  * 16 + (i % 10);
 
-      if (i < GFLAG_MAX)
+      if (i < opt_gflags)
       {
         change_flag(n,i,FLAG_ON,1);
         load_switch(n, cd[n].x, cd[n].y, 10);

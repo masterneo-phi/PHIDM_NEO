@@ -124,7 +124,7 @@ std::string spec_string(FormatContext &ctx) {
 
 std::string spec_gvar(FormatContext &ctx) {
   const int i = hexadecimal_load_arbitrarily(&ctx.cursor);
-  if (i >= 0 && i < GVAR_MAX)
+  if (i >= 0 && i < opt_gvars)
     return format_number("%i", generic_variable[i]);
   return std::string();
 }

@@ -896,7 +896,7 @@ typedef struct maps {
 #define SVAR_MAX 16
 #endif
 
-extern int    generic_variable[GVAR_MAX]; /* 変数 */
+extern int   *generic_variable; /* 変数 (opt_gvars 件を起動時に確保、第9段階) */
 
 /* Character Extension data added 20000929 */
 typedef struct cd_e {
@@ -1146,6 +1146,8 @@ extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) 
 extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
 extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既定 MAX_ENEMIES) */
 extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
+extern int    opt_gflags; /* phi.opt の gflags=N (汎用フラグ数、既定 GFLAG_MAX) */
+extern int    opt_gvars; /* phi.opt の gvars=N (汎用変数数、既定 GVAR_MAX) */
 /* 変種定義ファイル phi.variant のパラメーター (第8段階)。
    ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
    特殊DMのため対象外。技テーブルは variant_special_com /
@@ -1261,7 +1263,7 @@ extern int    degrade_by_magic;        /* 魔法ダメージでも鎧・アク�
 #define PFLAG_MAX 32
 #define SFLAG_MAX 16
 
-extern int    generic_flag[GFLAG_MAX]; /* フラグ */
+extern int   *generic_flag; /* フラグ (opt_gflags 件を起動時に確保、第9段階) */
 
 #define DSPACE  -1
 

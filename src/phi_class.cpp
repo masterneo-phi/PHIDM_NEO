@@ -550,12 +550,12 @@ static int cls_var_index(const char *name)
   int idx = varno_load(&p);
   if (idx < 0)
     return -1;
-  if (c == 'x' && idx >= GVAR_MAX)
+  if (c == 'x' && idx >= opt_gvars)
     return -1;
-  if (c == 'y' && (idx < GVAR_MAX || idx >= GVAR_MAX + PVAR_MAX))
+  if (c == 'y' && (idx < opt_gvars || idx >= opt_gvars + PVAR_MAX))
     return -1;
   if (c == 'z' &&
-      (idx < GVAR_MAX + PVAR_MAX || idx >= GVAR_MAX + PVAR_MAX + SVAR_MAX))
+      (idx < opt_gvars + PVAR_MAX || idx >= opt_gvars + PVAR_MAX + SVAR_MAX))
     return -1;
   return idx;
 }

@@ -970,7 +970,7 @@ if (opt_noskill) {
 /* end */
     } else if (!std::strcmp(spell, "Flag") && (i=have_authority(n,MS_QUEST,0,0))) {
       check_write(n, "#more\n");
-      for (i = 0; i < GFLAG_MAX; i++) {
+      for (i = 0; i < opt_gflags; i++) {
   if (generic_flag[i] == FLAG_ON) {
     snprintf(buf, sizeof(buf), "%x\n", i);
     check_write(n, buf);
@@ -981,7 +981,7 @@ if (opt_noskill) {
     } else if (!std::strcmp(spell, "Variable") && (i=have_authority(n,MS_QUEST,0,0))) {
     /* add for variables 20010803 */
       check_write(n, "#more\n");
-      for (i = 0; i < GVAR_MAX; i++) {
+      for (i = 0; i < opt_gvars; i++) {
   if (generic_variable[i]) {
     snprintf(buf, sizeof(buf), "x%.2x=%4i\n",i, generic_variable[i]);
     check_write(n, buf);

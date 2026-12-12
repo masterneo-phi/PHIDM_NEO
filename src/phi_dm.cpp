@@ -50,7 +50,7 @@ static int parse_nonnegative_int(char *text, int *value);
 CrtData *first_create_data;
 ItemPData *iphash[HASHMAX];
 StringData *shash[HASHMAX];
-int    generic_variable[GVAR_MAX];
+int   *generic_variable = nullptr; /* alloc_capacity() で opt_gvars 件を確保 (第9段階) */
 char init_graphic[MAX_INIT_GRAPHIC][32];
 int init_graph_n;
 ExportItemData  *first_export_data;
@@ -76,6 +76,8 @@ int    opt_oldweapon = 0; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
 int    opt_c_backup = C_BACKUP; /* phi.opt の c_backup=N で上書き */
 int    opt_enemies = MAX_ENEMIES; /* phi.opt の enemies=N で上書き */
 int    opt_objects = MAX_OBJECTS; /* phi.opt の objects=N で上書き */
+int    opt_gflags = GFLAG_MAX; /* phi.opt の gflags=N で上書き */
+int    opt_gvars = GVAR_MAX; /* phi.opt の gvars=N で上書き */
 PhiVariantParams variant_params; /* variant_init_defaults() で既定値を入れる */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
@@ -167,7 +169,7 @@ int    mhp_up_for_attack;
 int    mmp_up_for_attack;
 int    spell_learning;
 int    degrade_by_magic;
-int    generic_flag[GFLAG_MAX];
+int   *generic_flag = nullptr; /* alloc_capacity() で opt_gflags 件を確保 (第9段階) */
 
 
 time_t abstime;
