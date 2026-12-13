@@ -324,6 +324,7 @@ int    main(int argc, char **argv)
   CPYSTR(timestr, (char *) asctime(sttime));
   min =   (int) (timestr[14] - '0') * 10 + (int) (timestr[15] - '0');		/* bug fix 20000522 */
   dsec = ((int) (timestr[17] - '0') * 10 + (int) (timestr[18] - '0')) * 10;
+  startup_data_check(); /* データのサイズ・書き込み可否を先に確かめる */
   if (!set_server(get_server_port())){
 	puts(" Server Set Error. ");
 	exit(1);
@@ -1117,7 +1118,7 @@ int    main(int argc, char **argv)
 	  } 			   /* キャラクター構築完成 */
 	  cd[i].wt = 600; /* 列車事故対策 20000718 */
 	  check_write(n, "#rcv-ok\n");
-	  while (!save_cd(i, 1));
+	  save_cd_safe(i, 1);
 	  snprintf(buf, sizeof(buf),"chr-rcv  : (%i:%i) ", n, cd[n].fd);
 	  log_print(buf);
 	  close_connect(n);
@@ -1135,7 +1136,7 @@ int    main(int argc, char **argv)
 		/* クライアント側のソケットは、閉じない(#ch-srv-no 待ち) */
 	  }
 	} else if (cd[n].st == ST_SENDCHR && !std::strcmp(buf, "#rcv-ok")) { /* check enhance 20000719 */
-	  while (!save_cd(n, 0)); /* vs Tphi dup 20010627 */
+	  save_cd_safe(n, 0); /* vs Tphi dup 20010627 */
 	  /* 転送先のサーバより、転送受渡し成功連絡 */
 	  if(std::strcmp(cd[i=cd[n].vf].uid, cd[n].uid)){
 		close_connect(n); /* クライアント落ち。今更… */
@@ -1576,8 +1577,8 @@ void   close_connect(int n)
 		free(cd[n].auth);
 	  }
 	  cd[n].auth = nullptr;
-	  while (!save_cd(n, 1));
-	  while (!save_sav(n)); /* for saved flags 20010622 */
+	  save_cd_safe(n, 1);
+	  save_sav_safe(n); /* for saved flags 20010622 */
 	  qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
 	  pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
 	  skill_clear(n); /* for skills 20020307 */

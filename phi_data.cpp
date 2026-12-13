@@ -3272,6 +3272,287 @@ int  load_id_in_circle(int x,int y)
 /*----------------------------------
   フロアデータの読み込み
 ----------------------------------*/
+
+/* ------------------------------------------------------------------ */
+/* 起動時のデータ安全チェックと、保存の有限リトライ (PHIDM NEO 追加)  */
+/* ------------------------------------------------------------------ */
+
+/* グリッド形式ファイルの先頭行の幅をマス数で返す。
+   ファイルがなければ -1、空なら 0、行長が rowchars で割り切れ
+   なければ -2 を返す。 */
+static int grid_first_line_cells(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  if (std::fgets(line.data(), (int) line.size(), fp) == nullptr) {
+    std::fclose(fp);
+    return (0);
+  }
+  std::fclose(fp);
+  len = (long) std::strlen(line.data());
+  while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+    len--;
+  if (len % rowchars != 0)
+    return (-2);
+  return ((int) (len / rowchars));
+}
+
+/* グリッド形式ファイルの、':' で始まる行より前に現れる最も長い行の
+   幅をマス数で返す。ファイルがなければ -1、割り切れない行があれば
+   -2 を返す。 */
+static int grid_max_line_cells(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+  int maxc, c;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  maxc = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (line[0] == ':')
+      break;
+    len = (long) std::strlen(line.data());
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+      len--;
+    if (len == 0)
+      continue;
+    if (len % rowchars != 0) {
+      std::fclose(fp);
+      return (-2);
+    }
+    c = (int) (len / rowchars);
+    if (c > maxc)
+      maxc = c;
+  }
+  std::fclose(fp);
+  return (maxc);
+}
+
+/* 既存ファイルが書き込み可能かを、追記オープンで確かめる
+   (内容は変えない)。ファイルが無ければ 0 (問題なし) を返す。 */
+static int file_not_writable(const char *fnm)
+{
+  FILE *fp;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (0);
+  std::fclose(fp);
+  fp = std::fopen(fnm, "ab");
+  if (fp == nullptr)
+    return (1);
+  std::fclose(fp);
+  return (0);
+}
+
+/* データを守るために起動を止める。理由はコンソールとログの両方へ。 */
+static void data_check_stop(const char *msg)
+{
+  std::fprintf(stderr, "Data check: %s\n", msg);
+  std::fprintf(stderr,
+    "Data check: Aborting startup to protect the world data.\n");
+  log_print((char *) msg);
+  log_print((char *) "data-check: startup aborted");
+  std::exit(1);
+}
+
+static void data_check_warn(const char *msg)
+{
+  std::fprintf(stderr, "Data check: %s\n", msg);
+  log_print((char *) msg);
+}
+
+/* phi.od の :O 行数を数える (なければ -1) */
+static int count_od_lines()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int n;
+
+  fp = std::fopen("phi.od", "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (line[0] == ':' && line[1] == 'O')
+      n++;
+  }
+  std::fclose(fp);
+  return (n);
+}
+
+/* phi.ed の敵種別数を数える (load_ed_o の第1パスと同じ数え方。
+   なければ -1) */
+static int count_ed_blocks()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int n, in_block;
+
+  fp = std::fopen("phi.ed", "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  in_block = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (!in_block) {
+      if (line[0] == '.')
+        break;
+      if (line[0] == ':') {
+        n++;
+        in_block = 1;
+      }
+    } else {
+      if (line[0] == '.')
+        in_block = 0;
+    }
+  }
+  std::fclose(fp);
+  return (n);
+}
+
+/* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
+   書き込みできないデータのまま起動して保存の段で止まったり
+   しないように、データを読み込む前に確かめる。 */
+void startup_data_check()
+{
+  std::array<char, 512> msg;
+  int c, n, i;
+  FILE *fp;
+  static const char *save_files[] = {
+    "phi.td", "phi.dd", "phi.cd", "phi.bd", "phi.sav",
+    "phi.sd", "phi.od", "phi.id", "phi.qst", "phi.pet"
+  };
+
+  /* サイズ照合。phi.dd は保存で書き戻されるため、先頭行の幅が
+     ビルドの MAX_X と一致しなければ止める (幅の狭いファイルも、
+     広い側のセルにゴミが入ったまま保存されて壊れる)。 */
+  c = grid_first_line_cells("phi.dd", 2);
+  if (c >= 0 && c != MAX_X) {
+    snprintf(msg.data(), msg.size(),
+      "phi.dd width mismatch: file is %d cells wide but this DM is built for MAX_X=%d.",
+      c, MAX_X);
+    data_check_stop(msg.data());
+  } else if (c == -2) {
+    data_check_stop("phi.dd has an irregular first line length.");
+  }
+  /* phi.fd は行の不足や短い行を読み込み側が許容し、書き戻されも
+     しないので、ビルドの行幅より長い行がある場合だけ止める */
+  c = grid_max_line_cells("phi.fd",
+#ifdef AREA_SUB
+      3);
+#else
+      2);
+#endif
+  if (c > MAX_X) {
+    snprintf(msg.data(), msg.size(),
+      "phi.fd width mismatch: file has %d cells wide lines but this DM is built for MAX_X=%d.",
+      c, MAX_X);
+    data_check_stop(msg.data());
+  } else if (c == -2) {
+    data_check_stop("phi.fd has an irregular line length.");
+  }
+  /* phi.ddx は起動時には読まれない (拡張コマンドで適用される) ので、
+     幅が合わない場合は警告だけにする */
+  c = grid_first_line_cells("phi.ddx", 2);
+  if ((c >= 0 && c != MAX_X) || c == -2) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.ddx width mismatch: file does not match MAX_X=%d of this DM.",
+      MAX_X);
+    data_check_warn(msg.data());
+  }
+
+  /* 保存対象ファイルとフォルダの書き込み可否。書けなければ止める */
+  for (i = 0; i < (int) (sizeof(save_files) / sizeof(save_files[0])); i++) {
+    if (file_not_writable(save_files[i])) {
+      snprintf(msg.data(), msg.size(),
+        "%s is not writable. Check the owner and permissions of the world data.",
+        save_files[i]);
+      data_check_stop(msg.data());
+    }
+  }
+  fp = std::fopen(".phi_dm_wcheck", "wb");
+  if (fp == nullptr) {
+    data_check_stop(
+      "The world data directory is not writable. Check the owner and permissions.");
+  }
+  std::fclose(fp);
+  std::remove(".phi_dm_wcheck");
+
+  /* 上限超えの警告 (起動は止めない) */
+  n = count_od_lines();
+  if (n > MAX_OBJECTS) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.od has %d :O lines but MAX_OBJECTS is %d. Excess objects are not loaded.",
+      n, MAX_OBJECTS);
+    data_check_warn(msg.data());
+  }
+  n = count_ed_blocks();
+  if (n > MAX_ENEMIES) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.ed has %d enemy types but MAX_ENEMIES is %d. Excess types are excluded from some spawn processing.",
+      n, MAX_ENEMIES);
+    data_check_warn(msg.data());
+  }
+}
+
+/* 保存の有限リトライ。旧来の while (!save_cd(...)) の形は、書き込み
+   できないファイルがあると無限に空回りしてサーバ全体が応答しなく
+   なる (所有者・権限の違うファイルで実際に発生した)。3 回まで試し、
+   駄目ならログに残して諦める。 */
+int save_cd_safe(int n, int f)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (save_cd(n, f))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : save_cd failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
+int save_sav_safe(int n)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (save_sav(n))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : save_sav failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
+int backup_cd_safe(int n)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (backup_cd(n))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : backup_cd failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
 void   load_fd()
 {
   int    x, y, i, j;
@@ -5909,11 +6190,11 @@ void   load_gate(int n, int gn)
       else
   snprintf(cd[j].str, sizeof(cd[j].str),"#ch-srv %s %05i\n", nm.data(), port);
 
-      while (!backup_cd(n));
-      while (!save_sav(n)); /* for saved flags 20010622 */
+      backup_cd_safe(n);
+      save_sav_safe(n); /* for saved flags 20010622 */
       qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
       pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
-      while (!save_cd(n, 1));
+      save_cd_safe(n, 1);
       cd[n].type = CT_NOEXIST;
       cd[n].st = ST_TRYRESERVE; /* ST_TRANSFER; change against abnomal process sequence 20000725 */
       cd[n].wt = 600;
