@@ -171,6 +171,18 @@ int func_analyze_ex(int n, char *p)
                     pet_send_chr_all(n);
                 }
                 /* 1 でなければ何もしない。 */
+            } else if (std::strcmp(property.data(), "big") == 0) {
+                if (std::strcmp(value.data(), "1") == 0) {
+                    /* 2x2 の大きさ印 'B' 対応の申告。未申告の
+                     * クライアント (Philly 等) には '*' で送る
+                     * (chr_marker 参照)。申告直後に地図を描き
+                     * 直して、表示中の大きな敵を 'B' に切り替える */
+                    cd[n].modef |= MD_BIG;
+                    check_write(n, "#ex-switch big=1\n");
+                    reflesh_last_map[n] = 1;
+                    print_map(n, 0);
+                }
+                /* 1 でなければ何もしない。 */
             } else if (std::strcmp(property.data(), "job") == 0) {
                 if (std::strcmp(value.data(), "1") == 0) {
                     cd[n].modef |= MD_JOB;

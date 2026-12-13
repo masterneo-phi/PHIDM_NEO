@@ -100,6 +100,23 @@ static void attack_line(int n, int tx, int ty, int v, int w, int spear, int *asf
 #endif
 }
 
+static void big_attack_dir(int n, int x, int y, int dx, int dy,
+                           int spear, int *asf, int *hit_list, int *nhit)
+/* 2x2 の大きな敵の (dx,dy) 方向への攻撃。体の縁の外側2マスが
+   攻撃セルになる。基準マスの隣だけを見る通常の処理では、
+   体の東・南側にいる相手に届かなかった */
+{
+  int ci, tx, ty;
+
+  for (ci = 0; ci < 4; ci++) {
+    tx = x + BIG_OFF[ci][0] + dx;
+    ty = y + BIG_OFF[ci][1] + dy;
+    if (tx >= x && tx <= x + 1 && ty >= y && ty <= y + 1)
+      continue;   /* 体内に戻る方向は縁ではない */
+    attack_line(n, tx, ty, dx, dy, spear, asf, hit_list, nhit);
+  }
+}
+
 void   attack_other(int n)
 {
   int    i, j;
@@ -168,16 +185,9 @@ void   attack_other(int n)
      バリア判定が「1セル先」の tip を見る点も含め、元の形の
      まま残してある (phi_m57.cpp のオブジェ走査と同じ判断)。 */
   if ((tp & WD_FORE) && chr_big(n)) {
-	/* 2x2 の大きな敵: 正面は体の前縁の外側2マス。
-	   基準マスの正面は自らの体なので、通常の正面処理は行わない */
-	int ci, tx, ty;
-	for (ci = 0; ci < 4; ci++) {
-	  tx = x + BIG_OFF[ci][0] + v;
-	  ty = y + BIG_OFF[ci][1] + w;
-	  if (tx >= x && tx <= x + 1 && ty >= y && ty <= y + 1)
-		continue;   /* 体内に戻る方向は前縁ではない */
-	  attack_line(n, tx, ty, v, w, spear, &asf, hit_list, &nhit);
-	}
+    /* 2x2 の大きな敵: 正面は体の前縁の外側2マス。
+       基準マスの正面は自らの体なので、通常の正面処理は行わない */
+    big_attack_dir(n, x, y, v, w, spear, &asf, hit_list, &nhit);
   } else if (tp & WD_FORE) {
 	pmap = &(map[y+w][x+v]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
@@ -198,7 +208,9 @@ void   attack_other(int n)
     }
 #endif
   }
-  if (tp & WD_BACK) {
+  if ((tp & WD_BACK) && chr_big(n)) {
+    big_attack_dir(n, x, y, -v, -w, spear, &asf, hit_list, &nhit);
+  } else if (tp & WD_BACK) {
 	pmap = &(map[y-w][x-v]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
@@ -218,7 +230,9 @@ void   attack_other(int n)
     }
 #endif
   }
-  if (tp & WD_LEFT) {
+  if ((tp & WD_LEFT) && chr_big(n)) {
+    big_attack_dir(n, x, y, w, -v, spear, &asf, hit_list, &nhit);
+  } else if (tp & WD_LEFT) {
 	pmap = &(map[y-v][x+w]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
@@ -238,7 +252,9 @@ void   attack_other(int n)
     }
 #endif
   }
-  if (tp & WD_RIGHT) {
+  if ((tp & WD_RIGHT) && chr_big(n)) {
+    big_attack_dir(n, x, y, -w, v, spear, &asf, hit_list, &nhit);
+  } else if (tp & WD_RIGHT) {
 	pmap = &(map[y+v][x-w]);
     for (i = 0; i < MAX_CHRS_INONE; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
