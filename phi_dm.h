@@ -17,7 +17,7 @@
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.5.3 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.5.4 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -775,6 +775,7 @@
 #define MD_FASTMOVE     0x200  /* 高速移動 (fastmove) 対応 (PHIDM NEO extension) */
 #define MD_PET          0x400  /* ペット (#ex-pet) 対応 (PHIDM NEO extension) */
 #define MD_JOB          0x800  /* 職業・性別 (#ex-job) 対応 (PHIDM NEO extension) */
+#define MD_BIG          0x1000 /* 2x2 大きさ印 'B' 対応 (PHIDM NEO extension) */
 
 typedef struct md_t {
   char  *spell;     /* 呪文 */

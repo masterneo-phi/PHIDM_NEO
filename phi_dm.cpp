@@ -1780,11 +1780,16 @@ void   set_view(int n)
   for (i = 0; i < MAX_CHRS_INONE; i++)
 	cd[n].view[y + 1][x + 2].chr[i] = map[yy][xx].chr[i];
 
-	/* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
-	   消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
+	/* 2x2 の大きな敵は、'B' 対応を申告したクライアントには
+	   基準マスのセルだけに残す (他の体のマスからは消す)。
+	   未申告のクライアント (Philly 等) には体の4マスそれぞれに
+	   敵がいるように送り、占有範囲を見た目と一致させる。
+	   NPC 等の内部利用 (n >= MAX_NTTYS) は従来どおり基準マス
+	   だけに残し、対象の重複を防ぐ。 */
 	for (i = 0; i < MAX_CHRS_INONE; i++) {
 	  int cj = cd[n].view[y + 1][x + 2].chr[i] - 1;
-	  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
+	  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy) &&
+	    (n >= MAX_NTTYS || (cd[n].modef & MD_BIG)))
 	    cd[n].view[y + 1][x + 2].chr[i] = 0;
 	}
 
@@ -2127,7 +2132,7 @@ void   print_map(int n, int f)
 	  kRdc[(4 + cd[j].d - cd[n].d) & 3] , cd[j].name ,
 	  (!(cd[j].st) && CN_GASIFY(j) >= 60 ? ST_GASIFY : cd[j].st),
 	  CHRGRA(j),
-	   chr_marker(j),
+	   chr_marker(n, j),
 	  /* for change character graphic added by Qajin 19991224 */
 	  (j < MAX_NTTYS ? ((cd[j].cg !=nullptr || cd[j].ocg != nullptr) ? 0x40: 0) : cd[j].type));
 

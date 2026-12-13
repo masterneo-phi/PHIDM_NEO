@@ -161,11 +161,12 @@ void   set_view11(int n)
       if (is_visible11(ox, oy)) {
         std::memcpy(&(view11[oy + sp11][ox + kCenter]), &(map[yy][xx]), sizeof(MapData));
 
-  /* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
-     消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
+  /* 2x2 の大きな敵は、'B' 対応を申告したクライアントには基準マスのセルだけに残す (他の体のマスからは
+     消す)。未申告のクライアント (Philly 等) には体の4マスそれぞれに敵がいるように送り、占有範囲を見た目と一致させる。 */
   for (int ci = 0; ci < MAX_CHRS_INONE; ci++) {
     int cj = view11[oy + sp11][ox + kCenter].chr[ci] - 1;
-    if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
+    if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy) &&
+        (cd[n].modef & MD_BIG))
       view11[oy + sp11][ox + kCenter].chr[ci] = 0;
   }
         view11[oy + sp11][ox + kCenter].tip &= ~T_ITEM7;
@@ -302,7 +303,7 @@ void   print_m121(int n, int f)
             rdc[(4 + cd[j].d - cmr11) & 3], cd[j].name,
             (!(cd[j].st) && CN_GASIFY(j) >= 60 ? ST_GASIFY : cd[j].st),
             CHRGRA(j),
-             chr_marker(j),
+             chr_marker(n, j),
             /* for change character graphic added by Qajin 19991224 */
             (j < MAX_NTTYS ? ((cd[j].cg != nullptr || cd[j].ocg != nullptr) ? 0x40 : 0) : cd[j].type),
             fx_cn_mask(j));
