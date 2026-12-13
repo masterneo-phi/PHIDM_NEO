@@ -1100,8 +1100,16 @@ int  init_cd(int n)
     int **p;
 
     p = cd[n].skill;
+    int *pv = cd[n].pvar; /* y/z 配列は所有権を保ち中身だけ消す (第10段階) */
+    int *sv = cd[n].svar;
     std::memset(&(cd[n]),'\0',sizeof(cd[n]));
     cd[n].skill = p;
+    cd[n].pvar = pv;
+    cd[n].svar = sv;
+    if (pv != nullptr)
+      std::memset(pv, 0, sizeof(int) * opt_pvars);
+    if (sv != nullptr)
+      std::memset(sv, 0, sizeof(int) * opt_svars);
 
       cd[n].formatA = nullptr;
       cd[n].by = cd[n].bx = -1;
@@ -1905,7 +1913,15 @@ void   put_cd(int n, int m, char *p)
   int    i, j;
   CHRExData *chrex;
 
+  int *pv0 = cd[0].pvar; /* cd[0] 自身の y/z 配列を守る (第10段階) */
+  int *sv0 = cd[0].svar;
   std::memcpy(&cd[0], &cd[n], sizeof (CHRData));
+  cd[0].pvar = pv0;
+  cd[0].svar = sv0;
+  if (pv0 != nullptr && cd[n].pvar != nullptr)
+    std::memcpy(pv0, cd[n].pvar, sizeof(int) * opt_pvars);
+  if (sv0 != nullptr && cd[n].svar != nullptr)
+    std::memcpy(sv0, cd[n].svar, sizeof(int) * opt_svars);
   cd[0].fd = -1;
   cd[0].vf = 0;
   cd[0].st = 0;
@@ -1991,7 +2007,7 @@ int    load_sav(int n)
   if (!flagsave)
     return (1);
   cd[n].pflag = 0;
-  for (i=0;i<SVAR_MAX;i++)
+  for (i=0;i<opt_svars;i++)
     cd[n].svar[i] = 0;
 #ifndef EPHI_FastBind_CD_NUM
     if ((fp = efopen(savfile, "rb")) == nullptr)
@@ -2043,7 +2059,7 @@ int    load_sav(int n)
   case 'V':
     SKIP_SPACE(p);
     i = hexadecimal_load_arbitrarily(&p);
-    if (i >= 0 && i < SVAR_MAX) {
+    if (i >= 0 && i < opt_svars) {
         /* 保存側は %i で負値も書くが decimal_load_arbitrarily は
            符号を読めず -1 になるため、符号をここで処理する (c-bugs 4-12) */
         int sgn = 1, v;
@@ -2159,8 +2175,8 @@ int    save_sav(int n)
   break;
     }
   }
-  for(i=0;i<SVAR_MAX && !(cd[n].svar[i]);i++);
-  if (((cd[n].pflag) & 0xffff0000) || i < SVAR_MAX) {
+  for(i=0;i<opt_svars && !(cd[n].svar[i]);i++);
+  if (((cd[n].pflag) & 0xffff0000) || i < opt_svars) {
     snprintf(buf, sizeof(buf),":%.15s\n",cd[n].uid);
     fputs(buf, wfp);
 
@@ -2175,7 +2191,7 @@ int    save_sav(int n)
         fputs(buf, wfp);
     }
 
-    for(i=0;i<SVAR_MAX;i++) {
+    for(i=0;i<opt_svars;i++) {
         if (cd[n].svar[i]) {
             snprintf(buf, sizeof(buf),":V %x %i\n",i,cd[n].svar[i]);
             fputs(buf, wfp);
@@ -3003,9 +3019,9 @@ void   load_ed(int n)
       cd[n].party = 0;
   }
   cd[n].pflag = 0; /* add for personal flag 20000804 */
-  for(i=0;i<PVAR_MAX;i++)
+  for(i=0;i<opt_pvars;i++)
     cd[n].pvar[i]=0;
-  for(i=0;i<SVAR_MAX;i++)
+  for(i=0;i<opt_svars;i++)
     cd[n].svar[i]=0;
   cd[n].formatA = nullptr;
   cd[n].extension = nullptr;
@@ -3529,12 +3545,34 @@ static void load_phi_opt()
     if (!std::strcmp(key, "gvars")) {
       /* 汎用変数数 (x 変数)。同上。下限 16、上限 65535。
          汎用変数も永続化されない (保存されるのは z と個人
-         フラグだけ)。y/z (各16) は対象外。 */
+         フラグだけ)。y/z は pvars/svars (第10段階)。 */
       opt_gvars = std::atoi(p);
       if (opt_gvars < 16)
         opt_gvars = 16;
       if (opt_gvars > 65535)
         opt_gvars = 65535;
+    }
+    if (!std::strcmp(key, "pvars")) {
+      /* 固有変数数 (y 変数)。元々のDMでは configure.sh の
+         PVAR_MAX 入力に上限が無く任意に拡張できたため、
+         gflags/gvars と同じく下限 16、上限 65535。
+         キャラごとに確保するので、大きくするとメモリが増える
+         (1キャラあたり (pvars+svars)*4 バイト)。 */
+      opt_pvars = std::atoi(p);
+      if (opt_pvars < 16)
+        opt_pvars = 16;
+      if (opt_pvars > 65535)
+        opt_pvars = 65535;
+    }
+    if (!std::strcmp(key, "svars")) {
+      /* 保存変数数 (z 変数)。同上。phi.sav の :V 添字範囲も
+         これに従う。広げた分は旧サイズのビルドへ戻すと
+         読み捨てられ、保存し直すと消える。 */
+      opt_svars = std::atoi(p);
+      if (opt_svars < 16)
+        opt_svars = 16;
+      if (opt_svars > 65535)
+        opt_svars = 65535;
     }
     if (!std::strcmp(key, "c_backup")) {
       /* キャラバックアップ保持数。1 (自分だけ) 〜1024 に丸める。 */
@@ -3589,6 +3627,18 @@ static void load_phi_opt()
     std::array<char, 128> msg;
     snprintf(msg.data(), msg.size(),
       "phi.opt: gvars=%d (generic variables)", opt_gvars);
+    log_print(msg.data());
+  }
+  if (opt_pvars != PVAR_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: pvars=%d (private variables)", opt_pvars);
+    log_print(msg.data());
+  }
+  if (opt_svars != SVAR_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: svars=%d (saved variables)", opt_svars);
     log_print(msg.data());
   }
   if (opt_c_backup != C_BACKUP) {
@@ -4796,7 +4846,7 @@ void   load_td_swt()
        進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
     while (*p != '\"' && *p != '\0' && *p != '\n') {
       j = flagno_load(&p);
-      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX)
+      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
         continue;
       abf[lpt++].di = j;
       abf[i].di++;  /* チェックするフラグの個数 */
@@ -5125,7 +5175,7 @@ void   load_td_swt()
        進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
     while (*p != '\"' && *p != '\0' && *p != '\n') {
       j = flagno_load(&p);
-      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX)
+      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
         continue;
       abf[lpt++].di = j;
       abf[i].di++;  /* 変化させるフラグの個数 */
@@ -5467,15 +5517,28 @@ void   free_swtd()
 void alloc_capacity()
 {
   cd = (CHRData *) std::calloc(MAX_NTTYS + opt_enemies, sizeof(CHRData));
+  if (cd != nullptr) {
+    /* y/z 変数配列をキャラごとに確保する (第10段階)。
+       既定 (各16) では従来の構造体内配列と等価。 */
+    for (int i = 0; i < MAX_NTTYS + opt_enemies; i++) {
+      cd[i].pvar = (int *) std::calloc(opt_pvars, sizeof(int));
+      cd[i].svar = (int *) std::calloc(opt_svars, sizeof(int));
+      if (cd[i].pvar == nullptr || cd[i].svar == nullptr) {
+        fprintf(stderr, "Insufficient memory for pvar/svar "
+                "(pvars=%d svars=%d)\n", opt_pvars, opt_svars);
+        exit(1);
+      }
+    }
+  }
 #if MAX_OBJECTS > 0
   od = (ObjData *) std::calloc(opt_objects, sizeof(ObjData));
 #endif
   generic_flag = (int *) std::calloc(opt_gflags, sizeof(int));
   generic_variable = (int *) std::calloc(opt_gvars, sizeof(int));
   gfbuf = (int *) std::calloc(
-      opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX, sizeof(int));
+      opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars, sizeof(int));
   gfbuf2 = (int *) std::calloc(
-      opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX, sizeof(int));
+      opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars, sizeof(int));
   if (generic_flag == nullptr || generic_variable == nullptr ||
       gfbuf == nullptr || gfbuf2 == nullptr) {
     fprintf(stderr, "Insufficient memory for generic flag/variable "
@@ -7715,7 +7778,7 @@ void npc_action_effect(int n, int sx, int sy, int f, int l)
       else
         generic_variable[l]--;
       /* 変更を条件10/20の再評価へ伝える (change_flag と同じ経路) */
-      if (gfn2 < opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX)
+      if (gfn2 < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
         gfbuf2[gfn2++] = opt_gflags + PFLAG_MAX + l;
       return;
     case 97:  /* 汎用フラグ反転 */
@@ -8391,7 +8454,7 @@ int   load_switch(int n, int sx, int sy, int f)
       k = 0;
       break;
     }
-  } else if (j < opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX) {
+  } else if (j < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars) {
     if (!var_value(n,j-opt_gflags-PFLAG_MAX)) {
       k = 0;
       break;
@@ -9032,20 +9095,20 @@ void   change_flag(int n, int f, int ctrl, int first)
         generic_variable[f-opt_gflags-PFLAG_MAX] = ctrl;
       }
       on = generic_variable[f-opt_gflags-PFLAG_MAX];
-    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX) {
+    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars) {
       if (ctrl == FLAG_REV) {
         cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars] = !(cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars]);
       } else {
         cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars] = ctrl;
       }
       on = cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars];
-    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + PVAR_MAX + SVAR_MAX) {
+    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars) {
       if (ctrl == FLAG_REV) {
-        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-PVAR_MAX] = !(cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-PVAR_MAX]);  /* 減算は PVAR_MAX (c-bugs 1-6) */
+        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars] = !(cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars]);  /* 減算は opt_pvars (c-bugs 1-6) */
       } else {
-        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-PVAR_MAX] = ctrl;  /* c-bugs 1-6 */
+        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars] = ctrl;  /* c-bugs 1-6 */
       }
-      on = cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-SVAR_MAX];
+      on = cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars]; /* 減算は opt_pvars (第10段階で修正) */
     }
 
     if (on) {
@@ -11265,7 +11328,7 @@ int    varno_load(char **p)
   switch (**p) {
    case 'z':
    case 'Z':
-    j = PVAR_MAX;
+    j = opt_pvars;
    case 'y':
    case 'Y':
     j += opt_gvars;
@@ -11281,10 +11344,10 @@ int var_value(int n,int i)
 {
     if (i < opt_gvars)
         return (generic_variable[i]);
-    else if (i < opt_gvars + PVAR_MAX)
+    else if (i < opt_gvars + opt_pvars)
         return (cd[n].pvar[i-opt_gvars]);
-    else if (i < opt_gvars + PVAR_MAX + SVAR_MAX)
-        return (cd[n].svar[i-opt_gvars-PVAR_MAX]);
+    else if (i < opt_gvars + opt_pvars + opt_svars)
+        return (cd[n].svar[i-opt_gvars-opt_pvars]);
     return (0);
 }
 
@@ -11296,10 +11359,10 @@ void var_set_value(int n,int i,int v)
         return;
     if (i < opt_gvars)
         generic_variable[i] = v;
-    else if (i < opt_gvars + PVAR_MAX)
+    else if (i < opt_gvars + opt_pvars)
         cd[n].pvar[i-opt_gvars] = v;
-    else if (i < opt_gvars + PVAR_MAX + SVAR_MAX)
-        cd[n].svar[i-opt_gvars-PVAR_MAX] = v;
+    else if (i < opt_gvars + opt_pvars + opt_svars)
+        cd[n].svar[i-opt_gvars-opt_pvars] = v;
 }
 
 void   loadstr(char *buf, char **p, int f, int le)

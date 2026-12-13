@@ -1173,13 +1173,13 @@ if (opt_noskill) {
 
     /* add for personal variables 20010803 */
     fprintf(fp,"Variables:\n");
-    for(k=0; k<PVAR_MAX; k++) {
+    for(k=0; k<opt_pvars; k++) {
       fprintf(fp,"  y%x=%4i",k,cd[i].pvar[k]);
       if (k % 4 == 3)
         fprintf(fp,"\n");
 	}
     fprintf(fp, "\n");
-    for(k=0; k<SVAR_MAX; k++) {
+    for(k=0; k<opt_svars; k++) {
       fprintf(fp,"  z%x=%4i",k,cd[i].svar[k]);
       if (k % 4 == 3)
         fprintf(fp,"\n");

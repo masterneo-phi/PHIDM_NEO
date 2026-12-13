@@ -11,7 +11,7 @@
 #define ATOMBUF_SIZE 500
 
 extern ItemData putbuf;
-extern int   *gfbuf;  /* 前回変更されたフラグ (opt_gflags+PFLAG_MAX+opt_gvars+PVAR_MAX+SVAR_MAX 件、第9段階) */
+extern int   *gfbuf;  /* 前回変更されたフラグ (opt_gflags+PFLAG_MAX+opt_gvars+opt_pvars+opt_svars 件、第9・10段階) */
 extern int   *gfbuf2; /* 今回変更したフラグ (同上) */
 extern int    gfn;
 extern int    gfn2;

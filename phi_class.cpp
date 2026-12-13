@@ -552,10 +552,10 @@ static int cls_var_index(const char *name)
     return -1;
   if (c == 'x' && idx >= opt_gvars)
     return -1;
-  if (c == 'y' && (idx < opt_gvars || idx >= opt_gvars + PVAR_MAX))
+  if (c == 'y' && (idx < opt_gvars || idx >= opt_gvars + opt_pvars))
     return -1;
   if (c == 'z' &&
-      (idx < opt_gvars + PVAR_MAX || idx >= opt_gvars + PVAR_MAX + SVAR_MAX))
+      (idx < opt_gvars + opt_pvars || idx >= opt_gvars + opt_pvars + opt_svars))
     return -1;
   return idx;
 }

@@ -103,7 +103,7 @@ int get_token(char **p,int *lpt,ATOM *abf)
 		a.kind = EXP_VARIABLE;
 		a.type = VAR_INT_A;
 		a.NAME = **p;
-		a.size = (**p == 'x' ? opt_gvars : (**p == 'y' ? PVAR_MAX : SVAR_MAX));
+		a.size = (**p == 'x' ? opt_gvars : (**p == 'y' ? opt_pvars : opt_svars));
 		(*p)++;
 		if (put_token(a,lpt,abf) < 0)
 			return (-1);
@@ -882,12 +882,12 @@ int calc_expression(int n,int *lpt,ATOM *abf)
 									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+((int*)a1.ADDRESS-generic_variable);
 								}
 								if ((int*)a1.ADDRESS >= cd[n].pvar &&
-									(int*)a1.ADDRESS < cd[n].pvar+PVAR_MAX) {
+									(int*)a1.ADDRESS < cd[n].pvar+opt_pvars) {
 									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+opt_gvars+((int*)a1.ADDRESS-cd[n].pvar);
 								}
 								if ((int*)a1.ADDRESS >= cd[n].svar &&
-									(int*)a1.ADDRESS < cd[n].svar+SVAR_MAX) {
-									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+opt_gvars+PVAR_MAX+((int*)a1.ADDRESS-cd[n].svar);
+									(int*)a1.ADDRESS < cd[n].svar+opt_svars) {
+									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+opt_gvars+opt_pvars+((int*)a1.ADDRESS-cd[n].svar);
 								}
 								/* 所持金の増減は税に反映する。 */
 								if ((int*)a1.ADDRESS == &(cd[n].gp))

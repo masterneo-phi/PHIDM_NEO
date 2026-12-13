@@ -960,8 +960,8 @@ typedef struct cd_t {
   long   vf;
   long   vf2;     /* テンキー入力リスト選択用 added by Qajin 19991203 */
   unsigned long pflag;   /* キャラ固有フラグ add 20000804 change 20010622 */
-  int    pvar[PVAR_MAX]; /* 固有変数 add 20010704 */
-  int    svar[SVAR_MAX]; /* 保存変数 add 20010704 */
+  int   *pvar; /* 固有変数 (y、opt_pvars 件を alloc_capacity() で確保、第10段階) */
+  int   *svar; /* 保存変数 (z、opt_svars 件を同上) */
   int    et;      /* 発生種 */
   int    ec;      /* 発生許可 */
   int    cv;      /* プロトコルバージョン */
@@ -1148,6 +1148,8 @@ extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既�
 extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
 extern int    opt_gflags; /* phi.opt の gflags=N (汎用フラグ数、既定 GFLAG_MAX) */
 extern int    opt_gvars; /* phi.opt の gvars=N (汎用変数数、既定 GVAR_MAX) */
+extern int    opt_pvars; /* phi.opt の pvars=N (固有変数 y の数、既定 PVAR_MAX) */
+extern int    opt_svars; /* phi.opt の svars=N (保存変数 z の数、既定 SVAR_MAX) */
 /* 変種定義ファイル phi.variant のパラメーター (第8段階)。
    ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
    特殊DMのため対象外。技テーブルは variant_special_com /

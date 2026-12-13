@@ -78,6 +78,8 @@ int    opt_enemies = MAX_ENEMIES; /* phi.opt の enemies=N で上書き */
 int    opt_objects = MAX_OBJECTS; /* phi.opt の objects=N で上書き */
 int    opt_gflags = GFLAG_MAX; /* phi.opt の gflags=N で上書き */
 int    opt_gvars = GVAR_MAX; /* phi.opt の gvars=N で上書き */
+int    opt_pvars = PVAR_MAX; /* phi.opt の pvars=N で上書き */
+int    opt_svars = SVAR_MAX; /* phi.opt の svars=N で上書き */
 PhiVariantParams variant_params; /* variant_init_defaults() で既定値を入れる */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
@@ -832,8 +834,12 @@ int    main(int argc, char **argv)
 		  }
 		  fd = cd[n].fd;
 		  sklbk = cd[n].skill; /* bug fix for skill clush 20021031 */
+		  int *pvbk = cd[n].pvar; /* y/z 配列も skill と同じく所有権を交換 (第10段階) */
+		  int *svbk = cd[n].svar;
 		  std::memcpy(&(cd[n]), &(cd[i]), sizeof(CHRData));
 		  cd[i].skill = sklbk; /* bug fix for skill clush 20021031 */
+		  cd[i].pvar = pvbk;
+		  cd[i].svar = svbk;
 		  cd[n].fd = fd;
 		  cd[n].cv = 0;
 		  cd[n].modef &= ~MD_M57; /* for client change from m57 */
