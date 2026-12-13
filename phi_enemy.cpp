@@ -1661,6 +1661,80 @@ static int big_target_any(int n, int m, int hf)
   return (0);
 }
 
+/* 2x2 の体の外周8マスの相対座標 (北2・東2・南2・西2) */
+static const int kBigPerim[8][2] = {
+  {0, -1}, {1, -1}, {2, 0}, {2, 1},
+  {1, 2}, {0, 2}, {-1, 1}, {-1, 0}
+};
+
+static int big_perimeter_contains(int n, int m)
+/* 対象 m が大きな敵 n の体の外周8マスのいずれかにいるか */
+{
+  int p, dx, dy;
+
+  dx = cd[m].x - cd[n].x;
+  dy = cd[m].y - cd[n].y;
+  for (p = 0; p < 8; p++)
+    if (dx == kBigPerim[p][0] && dy == kBigPerim[p][1])
+      return (1);
+  return (0);
+}
+
+static int big_perimeter_enemy(int n)
+/* 大きな敵 n の体の外周8マスに敵がいるか。向きによっては
+   外周の一部が視界の外に出るため、地図の占有を直接見る */
+{
+  int p, i, j, tx, ty;
+
+  for (p = 0; p < 8; p++) {
+    tx = cd[n].x + kBigPerim[p][0];
+    ty = cd[n].y + kBigPerim[p][1];
+    if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
+      continue;
+    for (i = 0; i < opt_onespace; i++) {
+      j = map[ty][tx].chr[i] - 1;
+      if (j < 0 || j == n)
+        continue;
+      if (chr_big(j) && (cd[j].x != tx || cd[j].y != ty))
+        continue;
+      if (enemy_check(n, j))
+        return (1);
+    }
+  }
+  return (0);
+}
+
+static int big_adjacent_attack(int n)
+/* 2x2 の大きな敵の隣接攻撃チェック。体の外周8マス
+   (北2・東2・南2・西2) にいる相手を対象にする。
+   通常の隣接走査は基準マス (北西端) の前後左右4マスしか
+   見ないため、体の東・南側に立つ相手に届かなかった。
+   向きによっては外周の一部が視界 (前方3・後方1) の外に
+   出る (北向きのときの南辺・西向きのときの東辺) ため、
+   視界ではなく地図の占有を直接見る。攻撃できるかどうか
+   (武器の攻撃方向など) は attack_check 側の判定に任せる */
+{
+  int p, i, j, tx, ty;
+
+  for (p = 0; p < 8; p++) {
+    tx = cd[n].x + kBigPerim[p][0];
+    ty = cd[n].y + kBigPerim[p][1];
+    if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
+      continue;
+    for (i = 0; i < opt_onespace; i++) {
+      j = map[ty][tx].chr[i] - 1;
+      if (j < 0 || j == n)
+        continue;
+      /* 大きな相手は体の4マスに現れるため、基準マスでだけ数える */
+      if (chr_big(j) && (cd[j].x != tx || cd[j].y != ty))
+        continue;
+      if (attack_check(n, j) == 2)
+        return (1);
+    }
+  }
+  return (0);
+}
+
 int attack_check(int n, int m)
 {
   int    f;
@@ -2373,6 +2447,9 @@ int    attack_angry(int n, int mc)
   }
 
   if((j=cd[n].angry)==-1 || CN_GASIFY(j)>=60) return 0;
+  if(chr_big(n) && big_perimeter_contains(n, j)
+     && attack_check(n, j)==2)
+    return 1; /* 体の外周にいる相手への反撃 (視界外の後ろ側を含む) */
   if(!view_location(n, j, &vx, &vy)){ /* 視界外 */
     if((cd[n].wd == WD_NONE
   || PER_DICE < cd[n].lv[LV_WIZARD]*40 / (cd[n].lv[LV_FIGHTER]+1))
@@ -2498,7 +2575,11 @@ int   attack_enemy(int n, int mc)
   }
 
     /* 武器攻撃を選んだ もしくは 魔法攻撃ができなかった */
-    /* 隣接地点攻撃チェック */
+    /* 隣接地点攻撃チェック (2x2 の大きな敵は体の外周8マス) */
+    if (chr_big(n)) {
+      if (big_adjacent_attack(n))
+        return 1; /* think として TH_ATTACK か TH_WIN が入る */
+    } else
     for(sa=0; sa<=3; sa++)
       for(i=0; i<opt_onespace; i++)
   if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) >=0 && attack_check(n, j)==2)
@@ -2662,6 +2743,11 @@ int    temptation_to_attack(int n)
 {
   int sa, k, i, j, vx, vy;
 
+  /* 2x2 の大きな敵は、体の外周に敵がいれば隣接扱いにする。
+     向きによっては外周の一部が視界の外に出て、下の視界走査では
+     見つからず攻撃意欲が 0 になってしまうため */
+  if (chr_big(n) && big_perimeter_enemy(n))
+    return 100;
   for (sa=0; sa<25; sa++)
     for (i=0;i<opt_onespace;i++){
       if ((j =cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)

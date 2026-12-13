@@ -925,7 +925,16 @@ int calc_expression(int n,int *lpt,ATOM *abf)
 						 * 前の条件で範囲外になる。 */
 						if (a1.size < a2.VAL ||
 							1 > a2.VAL) {
-							log_error(ERRM_RANGEOUT);
+							/* どの変数空間が足りないか分かるよう、
+							 * 添字と上限を併記する (2026-12-14)。
+							 * size が phi.opt の gvars/pvars/svars の
+							 * どれかと一致すれば、その設定不足。 */
+							char mes[128];
+							snprintf(mes, sizeof(mes),
+								"%s (index %d, size %lu)",
+								ERRM_RANGEOUT, a2.VAL,
+								(unsigned long)a1.size);
+							log_print(mes);
 							return (-1);
 						}
 						a2.VAL--;

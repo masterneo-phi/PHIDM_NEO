@@ -874,13 +874,18 @@ int sep_calc(int n, ItemData *id)
 
 const int BIG_OFF[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
 
-char chr_marker(int n)
+char chr_marker(int viewer, int n)
 /* 地図行の大きさ印。'B' = 2x2 の大きな敵 (chr_big)、'*' = gigant、
-   '#' = 通常。大きな敵は gigant より優先する (体が 2x2 の方を
-   クライアントに伝えるため)。sg の隠蔽規則は従来どおり */
+   '#' = 通常。'B' は #ex-switch big=1 を申告したクライアント
+   (NeoPHI) にだけ送る。未申告のクライアント (Philly 等) は
+   '#'/'*' 以外を描かず透明になってしまうため、大きな敵は
+   gigant と同じ '*' で送り、体の4マスそれぞれに大きい絵を
+   出して占有範囲を見た目と一致させる。sg の隠蔽規則は
+   従来どおり */
 {
   if (!(cd[n].sg & 3) && chr_big(n))
-    return ('B');
+    return ((viewer >= 0 && viewer < MAX_NTTYS &&
+             (cd[viewer].modef & MD_BIG)) ? 'B' : '*');
   if ((cd[n].sg & 1) || (!(cd[n].sg & 3) && gigant_check(n)))
     return ('*');
   return ('#');
