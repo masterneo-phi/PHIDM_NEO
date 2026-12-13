@@ -264,7 +264,7 @@ static int l_teleport(lua_State *L)
   int y = (int)luaL_checkinteger(L, 2);
   if (cls_cur < 0)
     return 0;
-  if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+  if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
     return 0;
   /* same sequence as a chain teleport (load_mesg type 1) */
   clear_chr(cls_cur);
@@ -283,7 +283,7 @@ static int l_get_cell(lua_State *L)
 {
   int x = (int)luaL_checkinteger(L, 1);
   int y = (int)luaL_checkinteger(L, 2);
-  if (x < 0 || x >= MAX_X || y < 0 || y >= MAX_Y)
+  if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return 0;
   /* mirror save_dd's pair encoding */
   char pair[3];
@@ -334,7 +334,7 @@ static int l_set_cell(lua_State *L)
   int x = (int)luaL_checkinteger(L, 1);
   int y = (int)luaL_checkinteger(L, 2);
   const char *pair = luaL_checkstring(L, 3);
-  if (x < 0 || x >= MAX_X || y < 0 || y >= MAX_Y)
+  if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return 0;
   if (std::strlen(pair) < 2)
     return 0;
@@ -550,12 +550,12 @@ static int cls_var_index(const char *name)
   int idx = varno_load(&p);
   if (idx < 0)
     return -1;
-  if (c == 'x' && idx >= GVAR_MAX)
+  if (c == 'x' && idx >= opt_gvars)
     return -1;
-  if (c == 'y' && (idx < GVAR_MAX || idx >= GVAR_MAX + PVAR_MAX))
+  if (c == 'y' && (idx < opt_gvars || idx >= opt_gvars + PVAR_MAX))
     return -1;
   if (c == 'z' &&
-      (idx < GVAR_MAX + PVAR_MAX || idx >= GVAR_MAX + PVAR_MAX + SVAR_MAX))
+      (idx < opt_gvars + PVAR_MAX || idx >= opt_gvars + PVAR_MAX + SVAR_MAX))
     return -1;
   return idx;
 }
@@ -1098,6 +1098,11 @@ static const char *jb_base_name[JB_MAX_JOB + 1] = {
   "", "戦士", "僧侶", "武闘家", "魔法使い",
   "商人", "盗賊", "賢者", "獣人", "魔族"
 };
+/* 英語表示用 (第3段階)。phi.jb による上書きは言語によらず有効。 */
+static const char *jb_base_name_en[JB_MAX_JOB + 1] = {
+  "", "Fighter", "Priest", "Martial Artist", "Wizard",
+  "Merchant", "Thief", "Sage", "Beastman", "Demon"
+};
 static const int jb_base_rate[JB_MAX_JOB + 1][2] = {
   {0, 0}, {10, 0}, {20, 0}, {5, 0}, {10, 0},
   {20, 0}, {10, 0}, {10, 5}, {5, 0}, {5, 0}
@@ -1106,6 +1111,7 @@ static const int jb_slots[JB_MAX_JOB + 1] = {
   0, 1, 1, 1, 1, 1, 1, 2, 1, 1
 };
 static const char *jb_base_sexname[3] = {"", "男", "女"};
+static const char *jb_base_sexname_en[3] = {"", "Male", "Female"};
 
 static int jb_on = 0;
 static char jb_name[JB_MAX_JOB + 1][64];
@@ -1128,7 +1134,7 @@ int jb_rate(int job, int slot)
 
 static int jb_chrex_get(int n, const char *key)
 {
-  if (n < 0 || n >= MAX_NTTYS + MAX_ENEMIES)
+  if (n < 0 || n >= MAX_NTTYS + opt_enemies)
     return 0;
   std::size_t klen = std::strlen(key);
   for (CHRExData *e = cd[n].extension; e != nullptr; e = e->next) {
@@ -1142,7 +1148,7 @@ static int jb_chrex_get(int n, const char *key)
 
 static void jb_chrex_set(int n, const char *key, int v)
 {
-  if (n < 0 || n >= MAX_NTTYS + MAX_ENEMIES)
+  if (n < 0 || n >= MAX_NTTYS + opt_enemies)
     return;
   std::size_t klen = std::strlen(key);
   CHRExData **pp = &cd[n].extension;
@@ -1274,13 +1280,14 @@ void jb_load(void)
 {
   jb_on = 0;
   for (int j = 0; j <= JB_MAX_JOB; j++) {
-    snprintf(jb_name[j], sizeof(jb_name[j]), "%s", jb_base_name[j]);
+    snprintf(jb_name[j], sizeof(jb_name[j]), "%s",
+             opt_lang_en ? jb_base_name_en[j] : jb_base_name[j]);
     jb_rate_tab[j][0] = jb_base_rate[j][0];
     jb_rate_tab[j][1] = jb_base_rate[j][1];
   }
   for (int s = 0; s < 3; s++)
     snprintf(jb_sexname[s], sizeof(jb_sexname[s]), "%s",
-                  jb_base_sexname[s]);
+             opt_lang_en ? jb_base_sexname_en[s] : jb_base_sexname[s]);
   FILE *fp = efopen((char *)"phi.jb", (char *)"rb");
   if (!fp) {
     log_print((char *)"job      : phi.jb not found"
@@ -1422,7 +1429,9 @@ static int pet_regen_in = 1;  /* per second, in combat */
 
 static const char *pet_type_id[5] = {"", "fairy", "cat", "dog", "bird"};
 static const char *pet_type_disp[5] = {"", "妖精", "猫", "犬", "鳥"};
+static const char *pet_type_disp_en[5] = {"", "Fairy", "Cat", "Dog", "Bird"};
 static const char *pet_def_name[5] = {"", "ようせい", "ねこ", "いぬ", "とり"};
+static const char *pet_def_name_en[5] = {"", "fairy", "cat", "dog", "bird"};
 
 /* Member defaults live in the constructors: g++46 (the live
  * FreeBSD build) has no in-class member initializers. */
@@ -1523,7 +1532,7 @@ static PetRT *pet_rt_get(int n)
     if (rt.st > pet_st_max)
       rt.st = pet_st_max;
     if (!pet_name_valid(rt.name.c_str()))
-      rt.name = pet_def_name[rt.type];
+      rt.name = opt_lang_en ? pet_def_name_en[rt.type] : pet_def_name[rt.type];
   }
   return &rt;
 }
@@ -1987,7 +1996,7 @@ void pet_load(void)
       it = pet_store.erase(it);
     } else {
       if (!pet_name_valid(it->second.name.c_str()))
-        it->second.name = pet_def_name[it->second.type];
+        it->second.name = opt_lang_en ? pet_def_name_en[it->second.type] : pet_def_name[it->second.type];
       it++;
     }
   }
@@ -2056,7 +2065,7 @@ int pet_grant(int n, int type)
     return 0;
   }
   rt->type = type;
-  rt->name = pet_def_name[type];
+  rt->name = opt_lang_en ? pet_def_name_en[type] : pet_def_name[type];
   rt->mp = pet_mp_max;
   rt->st = pet_st_max;
   rt->last_combat = 0;
@@ -2066,10 +2075,11 @@ int pet_grant(int n, int type)
   rt->spent_phys = rt->spent_mag = 0;
   rt->tired_mp = rt->tired_st = 0;
   pet_sync_rt(rt);
-  pet_tell(n, DMM_PET_JOIN, pet_type_disp[type]);
+  pet_tell(n, DMM_PET_JOIN,
+           opt_lang_en ? pet_type_disp_en[type] : pet_type_disp[type]);
   rt->pending = 1;
   cd[n].st = ST_PETNAME;
-  pet_tell(n, DMM_PET_NAME_PROMPT, pet_def_name[type]);
+  pet_tell(n, DMM_PET_NAME_PROMPT, opt_lang_en ? pet_def_name_en[type] : pet_def_name[type]);
   pet_send_self(n);
   pet_send_chr(n);
   return 1;
@@ -2165,7 +2175,7 @@ void pet_name_input(int n, char *s)
     /* rename cancelled/invalid: keep the current name */
     pet_tell(n, DMM_PET_NAME_DEFAULT, rt->name.c_str());
   } else {
-    rt->name = pet_def_name[rt->type];
+    rt->name = opt_lang_en ? pet_def_name_en[rt->type] : pet_def_name[rt->type];
     pet_tell(n, DMM_PET_NAME_DEFAULT, rt->name.c_str());
   }
   pet_sync_rt(rt);

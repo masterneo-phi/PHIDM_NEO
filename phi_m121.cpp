@@ -154,7 +154,7 @@ void   set_view11(int n)
       const int xx = cd[n].x + px[cmr11] * oy - py[cmr11] * ox;
       const int yy = cd[n].y + py[cmr11] * oy + px[cmr11] * ox;
 
-      if (xx < 0 || xx >= MAX_X || yy < 0 || yy >= MAX_Y) {
+      if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h) {
         UNSEE11(oy + sp11, ox + kCenter);
         continue;
       }

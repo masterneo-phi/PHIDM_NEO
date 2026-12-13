@@ -7,17 +7,17 @@
 /* moved for configure language 20001208 */
 #include "phi_dm.cnf"
 
+/* phi.opt の lang=en で 1 (英語メッセージ)。第3段階: 言語の実行時切替。
+   dm_msg.h (dm_msg_rt.h) より前で宣言しておく。 */
+extern int    opt_lang_en;
+
 #include "dm_msg.h"
 
-#ifdef NO_SKILL
-#define SKILL_VER " (No Skill)"
-#else
-#define SKILL_VER ""
-#endif
+/* " (No Skill)" の付加は実行時に phi_version() で行う (旧 SKILL_VER マクロ) */
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.5.2 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.5.3 Universal /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -27,9 +27,7 @@
 
 #define VERS_SPELL_JEWEL  "05097540"
 
-#ifdef SPLITLOG
-#define TIMESTRMAX 25
-#endif
+#define TIMESTRMAX 25	/* phi_logs/%Y%m.log のバッファ長 (splitlog 実行時化で常時定義) */
 
 /* added by Qajin 20000228 */
 #define IS_CLIENT_PHIWIN(n) (cd[n].cv >= 5090152 && cd[n].cv <= 5090154)
@@ -898,7 +896,7 @@ typedef struct maps {
 #define SVAR_MAX 16
 #endif
 
-extern int    generic_variable[GVAR_MAX]; /* 変数 */
+extern int   *generic_variable; /* 変数 (opt_gvars 件を起動時に確保、第9段階) */
 
 /* Character Extension data added 20000929 */
 typedef struct cd_e {
@@ -1124,11 +1122,11 @@ typedef struct objects {  /* オブジェクトデータ */
   char  *id;              /* ID(識別名)         */
 }       ObjData;
 
-extern ObjData od[MAX_OBJECTS];
+extern ObjData *od; /* phi.opt の objects=N 件を起動時に確保 (第7段階) */
 #if MAX_OBJECTS > 255
-extern unsigned short dobj[MAX_Y][MAX_X];
+extern unsigned short **dobj;
 #else
-extern unsigned char dobj[MAX_Y][MAX_X];
+extern unsigned char **dobj;
 #endif
 
 extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
@@ -1138,13 +1136,55 @@ extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
 extern FILE  *sfp;
 extern char   tcp_addr[16];
 extern char   land_name[32];
-extern MapData map[MAX_Y][MAX_X];
+extern MapData **map;
+extern int    world_w;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
+extern int    world_h;  /* 世界の実際の高さ */
+extern int    opt_noskill;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
+extern int    opt_splitlog; /* phi.opt の splitlog=1 で 1 (月別ログ) */
+extern int    opt_domain_display; /* phi.opt の domain_display=1 で 1 */
+extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
+extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
+extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既定 MAX_ENEMIES) */
+extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
+extern int    opt_gflags; /* phi.opt の gflags=N (汎用フラグ数、既定 GFLAG_MAX) */
+extern int    opt_gvars; /* phi.opt の gvars=N (汎用変数数、既定 GVAR_MAX) */
+/* 変種定義ファイル phi.variant のパラメーター (第8段階)。
+   ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
+   特殊DMのため対象外。技テーブルは variant_special_com /
+   variant_special_at (phi_attack.cpp) に読み込む。 */
+#define PHI_VARIANT_NAME_MAX 128
+#define PHI_VARIANT_COEF_NONE (-9999)
+struct PhiVariantParams {
+  char name[PHI_VARIANT_NAME_MAX]; /* バナーの改造名 (空なら無し) */
+  int dr_multiplier;        /* dr = コマンド長 x これ + 複雑度ボーナス */
+  int dr_complexity_bonus;  /* コマンドの文字が変わるたびの加算 */
+  int cross_dampen;         /* DFP/MRP 相互半減 (0/1) */
+  int dmg_denominator;      /* NoSkill ダメージ式の分母 */
+  int dmg_coef_default;     /* 係数の既定 */
+  int dmg_coef_tp[16];      /* tp (実効武器種) 別の係数、NONE=未指定 */
+  int dmg_coef_otp[16];     /* otp (元の武器種) 別の係数、NONE=未指定 */
+  int crit_add_base;        /* crit_add = base + special/div */
+  int crit_add_div;
+  int crit_special_base;    /* crit_special = base + special/div */
+  int crit_special_div;
+  int degrade_atp_num;      /* speed_degrade 武器 ATP 劣化率 分子/分母 */
+  int degrade_atp_den;
+  int degrade_er_num;       /* speed_degrade 武器 ER 劣化率 分子/分母 */
+  int degrade_er_den;
+  int tech_disable[16];     /* 武器種別の技無効化 */
+  char ae_saga[4][16];      /* Saga系属性名 (AE 20..23) */
+};
+extern PhiVariantParams variant_params;
+extern char variant_special_com[16][13][16];
+extern char variant_special_at[16][13][128];
+void variant_init_defaults(void);
+const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */
 extern int yslide;  /* 西暦との差 */
 extern char   yname[32];  /* 暦号 */
 extern int    max_enemy;
-extern CHRData cd[MAX_NTTYS + MAX_ENEMIES];
+extern CHRData *cd; /* MAX_NTTYS + opt_enemies 件を起動時に確保 (第7段階) */
 extern int    eflag;
 
 extern int    log_op;
@@ -1223,7 +1263,7 @@ extern int    degrade_by_magic;        /* 魔法ダメージでも鎧・アク�
 #define PFLAG_MAX 32
 #define SFLAG_MAX 16
 
-extern int    generic_flag[GFLAG_MAX]; /* フラグ */
+extern int   *generic_flag; /* フラグ (opt_gflags 件を起動時に確保、第9段階) */
 
 #define DSPACE  -1
 

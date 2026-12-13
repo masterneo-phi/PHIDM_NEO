@@ -124,7 +124,7 @@ std::string spec_string(FormatContext &ctx) {
 
 std::string spec_gvar(FormatContext &ctx) {
   const int i = hexadecimal_load_arbitrarily(&ctx.cursor);
-  if (i >= 0 && i < GVAR_MAX)
+  if (i >= 0 && i < opt_gvars)
     return format_number("%i", generic_variable[i]);
   return std::string();
 }
@@ -246,7 +246,7 @@ std::string spec_currency(FormatContext &) {
 }
 
 std::string spec_version(FormatContext &) {
-  return PHI_VERSION;
+  return phi_version();
 }
 
 std::string spec_gp(FormatContext &ctx) {
@@ -398,7 +398,7 @@ char *dmprintf(int n, int m, char *buf, int len, char *frm, ...)
 {
   /* n / m がキャラ数の範囲外だとハンドラが cd[] の外を引く (c-bugs 4-53) */
   if (buf == NULL || frm == NULL || n < 0 || m < 0 || len <= 0
-      || n >= MAX_NTTYS + MAX_ENEMIES || m >= MAX_NTTYS + MAX_ENEMIES)
+      || n >= MAX_NTTYS + opt_enemies || m >= MAX_NTTYS + opt_enemies)
     return NULL;
 
   va_list argp;

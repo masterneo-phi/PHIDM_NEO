@@ -139,7 +139,7 @@ void   set_view7(int n)
  *
  */
 
-      if (xx < 0 || xx >= MAX_X || yy < 0 || yy >= MAX_Y) {
+      if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h) {
 		UNSEE7(oy+sp,ox+3);
 		continue;
       }
@@ -667,9 +667,7 @@ void eagleeye_m57(int n)
                     : ((fld[map[cd[n].y][cd[n].x].area].flag & FF_M57) ? 10 : 14));
   const int lo = -size / 2;
   const int hi = size / 2;
-#ifndef NO_SKILL
-  const int j = cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_EAGLE];
-#endif
+  const int j = opt_noskill ? 0 : cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_EAGLE];
   std::array<char, 256> buf{};
   char *p;
 
@@ -684,19 +682,16 @@ void eagleeye_m57(int n)
     p = buf.data()+21;
     for (int x = lo; x <= hi; x++) {
 
-#ifndef NO_SKILL
       /* bug fix for No Skill 20041212 */
       /* add for common magic skill 20020522 */
       /* 注意: NO_SKILL 未定義のとき、下の else がこの if に結び付く。
        * #endif の位置を変えると結び付きが変わる。 */
-      if (fisqrt((x * x + y * y)*100) > j / 10 + 40) {
+      if (!opt_noskill && fisqrt((x * x + y * y)*100) > j / 10 + 40) {
         *p++ = '?';
         *p++ = static_cast<char>(0x80);
         continue;
-      } else
-#endif
-             if (cd[n].x + x < 0 || cd[n].x + x >= MAX_X
-          || cd[n].y + y < 0 || cd[n].y + y >= MAX_Y) {
+      } else if (cd[n].x + x < 0 || cd[n].x + x >= world_w
+          || cd[n].y + y < 0 || cd[n].y + y >= world_h) {
         *p++ = '?';
         *p++ = static_cast<char>(0x80);
         continue;

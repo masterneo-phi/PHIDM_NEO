@@ -15,8 +15,7 @@
 /* DM中の全メッセージ
 これらを変更して任意の言語バージョンを作る事が可能 */
 
-#ifdef DM_LANG_JP
-#include "dm_msg_jp.h"
-#else
-#include "dm_msg_en.h"
-#endif
+/* 言語は実行時に opt_lang_en (phi.opt の lang=en) で選ぶ。
+   DM_LANG_JP はもう見ない。dm_msg_rt.h は gen_dm_msg_rt.py の生成物。
+   (第3段階: 言語の実行時切替) */
+#include "dm_msg_rt.h"

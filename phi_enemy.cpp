@@ -1547,7 +1547,7 @@ int    move_check(int n, int x, int y)
 {
   int    i, j, k;
 
-  if (TCN_NOMOVE(n) || x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+  if (TCN_NOMOVE(n) || x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
     return (0);
   k=0;
   for (j = 0; j < MAX_CHRS_INONE; j++) {
@@ -1809,7 +1809,7 @@ int line_search(int n)
   for (f = 0; f < 8; f++) {
     x += px[cd[n].d];
     y += py[cd[n].d];
-    if(1<= x && x<=MAX_X-2 && 1<=y && y<=MAX_Y-2){
+    if(1<= x && x<=world_w-2 && 1<=y && y<=world_h-2){
       for (k = 0; k<=2; k++)
   for (i = 0; i < MAX_CHRS_INONE; i++) {
     if ((j = map[y+yd[k]][x+xd[k]].chr[i] - 1) < 0)
@@ -2009,7 +2009,7 @@ int    direction_check(int x, int y, int d, int xx, int yy)
   if(map[y+yd][x+xd].tip & T_ANTIMAGIC)
     return f;
   for (x += xd, y += yd, i = 1;
-       i < 8 && 1<=x && x<=MAX_X-2 && 1<=y && y<=MAX_Y-2;
+       i < 8 && 1<=x && x<=world_w-2 && 1<=y && y<=world_h-2;
        x += xd, y += yd, i++){
     if (x == xx && y == yy)
       f |= ED_LINE;
@@ -2331,7 +2331,7 @@ int    view_location(int n, int j, int *vx, int *vy)
   int xx, yy;
 
   /* trace = -1 のまま呼ばれる経路があるため、ここで範囲を確かめる (c-bugs 4-46) */
-  if (j < 0 || j >= MAX_NTTYS + MAX_ENEMIES) return 0;
+  if (j < 0 || j >= MAX_NTTYS + opt_enemies) return 0;
 
   /* view 位置への変換 */
   xx= -py[cd[n].d] * (cd[j].x-cd[n].x) + px[cd[n].d] * (cd[j].y-cd[n].y);
