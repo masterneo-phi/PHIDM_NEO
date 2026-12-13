@@ -75,7 +75,7 @@ static void attack_line(int n, int tx, int ty, int v, int w, int spear, int *asf
   if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
     return;
   pmap = &(map[ty][tx]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (j == n)
@@ -88,7 +88,7 @@ static void attack_line(int n, int tx, int ty, int v, int w, int spear, int *asf
     if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
       return;
     pmap = &(map[ty][tx]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
         continue;
       if (j == n)
@@ -148,7 +148,7 @@ void   attack_other(int n)
   friend_attack = 0; /* add for party attack 20020917 */
   if (cd[n].party) {
     pmap = &(map[y+w][x+v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
         continue;
       if (cd[j].party == cd[n].party) {
@@ -176,7 +176,7 @@ void   attack_other(int n)
 	}
   } else if (tp & WD_FORE) {
 	pmap = &(map[y+w][x+v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
@@ -185,7 +185,7 @@ void   attack_other(int n)
     if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
      && y+w*2 >= 0 && x+v*2 >= 0 && y+w*2 < world_h && x+v*2 < world_w) {  /* 座標 == MAX は配列の外 (c-bugs 4-8) */
 	pmap = &(map[y+w*2][x+v*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
@@ -194,7 +194,7 @@ void   attack_other(int n)
   }
   if (tp & WD_BACK) {
 	pmap = &(map[y-w][x-v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
@@ -203,7 +203,7 @@ void   attack_other(int n)
     if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
      && y-w*2 >= 0 && x-v*2 >= 0 && y-w*2 < world_h && x-v*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y-w*2][x-v*2]);
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
@@ -212,7 +212,7 @@ void   attack_other(int n)
   }
   if (tp & WD_LEFT) {
 	pmap = &(map[y-v][x+w]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
@@ -221,7 +221,7 @@ void   attack_other(int n)
     if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
      && y-v*2 >= 0 && x+w*2 >= 0 && y-v*2 < world_h && x+w*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y-v*2][x+w*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
@@ -230,7 +230,7 @@ void   attack_other(int n)
   }
   if (tp & WD_RIGHT) {
 	pmap = &(map[y+v][x-w]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
@@ -239,7 +239,7 @@ void   attack_other(int n)
     if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
      && y+v*2 >= 0 && x-w*2 >= 0 && y+v*2 < world_h && x-w*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y+v*2][x-w*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);

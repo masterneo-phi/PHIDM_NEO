@@ -1267,7 +1267,7 @@ int auto_action(int n)
     }
     }
     /* change for variable multi characters in one space 20000721 */
-    for (j = 0; j < MAX_CHRS_INONE; j++) {
+    for (j = 0; j < opt_onespace; j++) {
       i = map[y][x].chr[j] - 1;
       if (i >= 0 && i != n)
         break;
@@ -1532,7 +1532,7 @@ int    run_walk(int n, int mc)
      && try_to_runstep(n, j, vx, vy, mc, damaged))
     return 1;
   for (sa=0; sa<25; sa++)
-    for (i=0;i<MAX_CHRS_INONE;i++){
+    for (i=0;i<opt_onespace;i++){
       if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
   continue;
       if (enemy_check(n,j) && try_to_runstep(n, j, vx, vy, mc, damaged))
@@ -1550,7 +1550,7 @@ int    move_check(int n, int x, int y)
   if (TCN_NOMOVE(n) || x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
     return (0);
   k=0;
-  for (j = 0; j < MAX_CHRS_INONE; j++) {
+  for (j = 0; j < opt_onespace; j++) {
     i = map[y][x].chr[j] - 1;
     if (i >= 0 && i != n) {
       if (sg_check(i))
@@ -1560,7 +1560,7 @@ int    move_check(int n, int x, int y)
   }
   if (k > 0)
     if (sg_check(n)
-  || k >= MAX_CHRS_INONE)
+  || k >= opt_onespace)
       return (0);
   if (TCN_PASSWALL(n))
     return (1);
@@ -1787,7 +1787,7 @@ int line_search(int n)
 
   for (y = cd[n].y - 1; y <= cd[n].y + 1; y++)
     for (x = cd[n].x - 1; x <= cd[n].x + 1; x++) {
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[y][x].chr[i] - 1) < 0)
     continue;
   if (!enemy_check(n, j))
@@ -1811,7 +1811,7 @@ int line_search(int n)
     y += py[cd[n].d];
     if(1<= x && x<=world_w-2 && 1<=y && y<=world_h-2){
       for (k = 0; k<=2; k++)
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = map[y+yd[k]][x+xd[k]].chr[i] - 1) < 0)
       continue;
     if (!enemy_check(n, j))
@@ -2021,10 +2021,10 @@ int    direction_check(int x, int y, int d, int xx, int yy)
   /* change for variable multi characters in one space 20000721 */
     if ((map[y+yd][x+xd].tip & T_ANTIMAGIC))
       break;
-    for (j = 0; j < MAX_CHRS_INONE; j++)
+    for (j = 0; j < opt_onespace; j++)
       if (map[y][x].chr[j] != 0)
         break;
-    if (j < MAX_CHRS_INONE)
+    if (j < opt_onespace)
       break;
   }
   /* add for NPC use quake */
@@ -2467,7 +2467,7 @@ int   attack_enemy(int n, int mc)
        || PER_DICE < cd[n].lv[LV_WIZARD]*20/(cd[n].lv[LV_FIGHTER]+1))
       /* 魔法攻撃を選択 */
       for(sa=0; sa<25; sa++)
-  for(i=0; i<MAX_CHRS_INONE; i++) {
+  for(i=0; i<opt_onespace; i++) {
     if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
       continue;
     if (enemy_check(n, j)){
@@ -2500,7 +2500,7 @@ int   attack_enemy(int n, int mc)
     /* 武器攻撃を選んだ もしくは 魔法攻撃ができなかった */
     /* 隣接地点攻撃チェック */
     for(sa=0; sa<=3; sa++)
-      for(i=0; i<MAX_CHRS_INONE; i++)
+      for(i=0; i<opt_onespace; i++)
   if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) >=0 && attack_check(n, j)==2)
     return 1; /* think として TH_ATTACK か TH_WIN が入る */
 
@@ -2663,7 +2663,7 @@ int    temptation_to_attack(int n)
   int sa, k, i, j, vx, vy;
 
   for (sa=0; sa<25; sa++)
-    for (i=0;i<MAX_CHRS_INONE;i++){
+    for (i=0;i<opt_onespace;i++){
       if ((j =cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
   continue;
       if (enemy_check(n,j)){

@@ -483,7 +483,7 @@ if (!opt_noskill) {
     check_write(n, "#s-edit\n");
     return;
   } else if (!std::strcmp(spell, "Identify")) {
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       dmprintf(n, j, buf, sizeof(buf),DMM_IDENTIFY);
@@ -3659,7 +3659,7 @@ void effect_analyze(int n, MagicData *m, int f)
       m->effect <= EF_ILLUSION) {
     pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
     if (!f && cd[n].party)
-      for(i=0;i<MAX_CHRS_INONE && !k;i++) {
+      for(i=0;i<opt_onespace && !k;i++) {
         if ((j = pmap->chr[i] - 1) < 0)
           continue;
         if (cd[n].party != cd[j].party)
@@ -3930,7 +3930,7 @@ if (!opt_noskill) {
 		}
 #endif
 
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = map[yy][xx].chr[i] - 1) < 0)
       continue;
     if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -3995,7 +3995,7 @@ void   mg_heal_friend_all(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4072,7 +4072,7 @@ void   mg_heal_friend_one(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (cd[n].party != cd[j].party)
@@ -4145,7 +4145,7 @@ void   mg_antidote_friend_all(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4230,7 +4230,7 @@ void   mg_cure_friend_one(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (j == n)
@@ -4350,7 +4350,7 @@ void   mg_erase(int n, MagicData * m, int f)
   skillup_magic(n, n, m, f);
   }
   pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60) {
@@ -4396,7 +4396,7 @@ void   mg_encourage(int n, MagicData * m, int f)
   }
   k = 0;
   pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60) {
@@ -4414,7 +4414,7 @@ void   mg_encourage(int n, MagicData * m, int f)
   if (!f)
     mp_dmg(n, -mdp, 0);
   mdp *= (10000 + cd[n].lv[LV_WIZARD]) / 5000;
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60)
@@ -4473,7 +4473,7 @@ void   mg_effect(int n, MagicData * m, int f)
     }
   }
   pmap = &(map[cd[n].y+py[cd[n].d]][cd[n].x+px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_REFLEX(j) || CN_GASIFY(j) >= 60) {
@@ -4809,7 +4809,7 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
   if (cd[n].party) {
     set_view(n);
     for(y=0;y<3 && !friend_magic;y++) {
-	  for(i=0;i<MAX_CHRS_INONE && !friend_magic;i++) {
+	  for(i=0;i<opt_onespace && !friend_magic;i++) {
         if ((j = cd[n].view[4-y][2].chr[i] - 1) < 0) continue;
 	    if (cd[n].party == cd[j].party) friend_magic = 1;
 	  }
@@ -4854,7 +4854,7 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
     }
 #endif
 
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = map[y][x].chr[i] - 1) < 0)
   continue;
       if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4951,7 +4951,7 @@ void   mg_sphere_attack(int n, MagicData * m, int f, int f2)
   if (cd[n].party) {
     for(y=-1;y<2 && !friend_magic;y++) {
       for(x=-1;x<2 && !friend_magic;x++) {
-	    for(i=0;i<MAX_CHRS_INONE && !friend_magic;i++) {
+	    for(i=0;i<opt_onespace && !friend_magic;i++) {
           if ((j = map[cd[n].y+y][cd[n].x+x].chr[i] - 1) < 0 || j == n)
           	continue;
 	      if (cd[n].party == cd[j].party) friend_magic = 1;
@@ -4965,7 +4965,7 @@ void   mg_sphere_attack(int n, MagicData * m, int f, int f2)
   for (x = -1; x <= 1; x++)
     for (y = -1; y <= 1; y++) {
      if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[cd[n].y+y][cd[n].x+x].chr[i] - 1) < 0)
     continue;
   if (j == n)
@@ -5015,7 +5015,7 @@ void   mg_explode(int n, MagicData * m, int x0, int y0, int f, int f2)
   for (x = -1; x <= 1; x++)
     for (y = -1; y <= 1; y++) {
      if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[y+y0][x+x0].chr[i] - 1) < 0)
     continue;
   if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -5458,7 +5458,7 @@ void    mg_save_life(int n, MagicData * m, int f)
     mdp *= 5;
 
   pmap = &(map[cd[n].y+py[cd[n].d]][cd[n].x+px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_REFLEX(j) || CN_GASIFY(j) >= 60) {
@@ -5596,7 +5596,7 @@ void copy_spell(int n, MagicData *m)
     for (x = 0; x < 5; x++) {
       if (cd[n].view[y][x].tip == T_UNKNOWN)
   continue;
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
     continue;
   if (j == n)

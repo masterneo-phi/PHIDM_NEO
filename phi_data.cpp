@@ -1102,10 +1102,25 @@ int  init_cd(int n)
     p = cd[n].skill;
     int *pv = cd[n].pvar; /* y/z 配列は所有権を保ち中身だけ消す (第10段階) */
     int *sv = cd[n].svar;
+#if MAX_ENEMIES > 191
+    short int *viewbk[5][5]; /* view の chr 配列も同様 (第11段階) */
+#else
+    unsigned char *viewbk[5][5];
+#endif
+    for (int vy = 0; vy < 5; vy++)
+      for (int vx = 0; vx < 5; vx++)
+        viewbk[vy][vx] = cd[n].view[vy][vx].chr;
     std::memset(&(cd[n]),'\0',sizeof(cd[n]));
     cd[n].skill = p;
     cd[n].pvar = pv;
     cd[n].svar = sv;
+    for (int vy = 0; vy < 5; vy++)
+      for (int vx = 0; vx < 5; vx++) {
+        cd[n].view[vy][vx].chr = viewbk[vy][vx];
+        if (viewbk[vy][vx] != nullptr)
+          std::memset(viewbk[vy][vx], 0,
+                      sizeof(viewbk[vy][vx][0]) * opt_onespace);
+      }
     if (pv != nullptr)
       std::memset(pv, 0, sizeof(int) * opt_pvars);
     if (sv != nullptr)
@@ -1915,9 +1930,24 @@ void   put_cd(int n, int m, char *p)
 
   int *pv0 = cd[0].pvar; /* cd[0] 自身の y/z 配列を守る (第10段階) */
   int *sv0 = cd[0].svar;
+#if MAX_ENEMIES > 191
+  short int *view0[5][5]; /* cd[0] 自身の view chr 配列も守る (第11段階) */
+#else
+  unsigned char *view0[5][5];
+#endif
+  for (int vy = 0; vy < 5; vy++)
+    for (int vx = 0; vx < 5; vx++)
+      view0[vy][vx] = cd[0].view[vy][vx].chr;
   std::memcpy(&cd[0], &cd[n], sizeof (CHRData));
   cd[0].pvar = pv0;
   cd[0].svar = sv0;
+  for (int vy = 0; vy < 5; vy++)
+    for (int vx = 0; vx < 5; vx++) {
+      cd[0].view[vy][vx].chr = view0[vy][vx];
+      if (view0[vy][vx] != nullptr && cd[n].view[vy][vx].chr != nullptr)
+        std::memcpy(view0[vy][vx], cd[n].view[vy][vx].chr,
+                    sizeof(view0[vy][vx][0]) * opt_onespace);
+    }
   if (pv0 != nullptr && cd[n].pvar != nullptr)
     std::memcpy(pv0, cd[n].pvar, sizeof(int) * opt_pvars);
   if (sv0 != nullptr && cd[n].svar != nullptr)
@@ -2786,7 +2816,7 @@ static int big_spawn_ok(int x, int y)
       return (0);
     /* 体が重なるため、4マスとも誰もいないこと (通常の敵と違い、
        空きスロットがあるだけでは不十分) */
-    for (j = 0; j < MAX_CHRS_INONE; j++)
+    for (j = 0; j < opt_onespace; j++)
       if (map[yy][xx].chr[j])
         return (0);
   }
@@ -2874,19 +2904,19 @@ void   load_ed(int n)
   && (map[cd[n].y][cd[n].x].tip & TMASK) != T_BOX
   && (!chr_big(n) || big_spawn_ok(cd[n].x, cd[n].y))) {
     /* change for variable multi characters in one space 20000721 */
-      for (j = 0; j < MAX_CHRS_INONE; j++)
+      for (j = 0; j < opt_onespace; j++)
         if (!(map[cd[n].y][cd[n].x].chr[j]))
           break;
-      if (j >= MAX_CHRS_INONE)
+      if (j >= opt_onespace)
         continue;
       /* 2x2 の大きな敵の体の上には発生しない (体が重なるため。
          空きスロットの有無とは別に、占有者が大きな敵なら不可) */
-      for (j = 0; j < MAX_CHRS_INONE; j++) {
+      for (j = 0; j < opt_onespace; j++) {
         int occ = map[cd[n].y][cd[n].x].chr[j] - 1;
         if (occ >= 0 && chr_big(occ))
           break;
       }
-      if (j >= MAX_CHRS_INONE)
+      if (j >= opt_onespace)
         break;
     }
   }
@@ -3574,6 +3604,18 @@ static void load_phi_opt()
       if (opt_svars > 65535)
         opt_svars = 65535;
     }
+    if (!std::strcmp(key, "onespace")) {
+      /* 1マスに入れるキャラ数。元々のDMでは configure.sh の
+         onespace 入力に上限が無く任意に拡張できたため、
+         下限 1、上限 65535。マップ全セルと視界ごとに
+         onespace*2 バイト確保するので、大きくすると
+         メモリが増える (512x512 世界で onespace=2 なら約1MB)。 */
+      opt_onespace = std::atoi(p);
+      if (opt_onespace < 1)
+        opt_onespace = 1;
+      if (opt_onespace > 65535)
+        opt_onespace = 65535;
+    }
     if (!std::strcmp(key, "c_backup")) {
       /* キャラバックアップ保持数。1 (自分だけ) 〜1024 に丸める。 */
       opt_c_backup = std::atoi(p);
@@ -3639,6 +3681,12 @@ static void load_phi_opt()
     std::array<char, 128> msg;
     snprintf(msg.data(), msg.size(),
       "phi.opt: svars=%d (saved variables)", opt_svars);
+    log_print(msg.data());
+  }
+  if (opt_onespace != MAX_CHRS_INONE) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: onespace=%d (characters in one space)", opt_onespace);
     log_print(msg.data());
   }
   if (opt_c_backup != C_BACKUP) {
@@ -5508,6 +5556,90 @@ void   free_swtd()
   free(menud); /* add for menu 20041212 */
 }
 
+
+/* MapData.chr (1マスのキャラ番号表、opt_onespace 件) の
+   確保・クリア・コピー・比較 (第11段階)。chr はポインタなので
+   構造体の memcpy/memset/memcmp は使えない。静的視界
+   (last_view / view7 / view11 / eagle) は初回使用時に
+   mapdata_ensure_chr() で遅延確保する。 */
+void mapdata_ensure_chr(MapData *d)
+{
+  if (d->chr == nullptr) {
+#if MAX_ENEMIES > 191
+    d->chr = (short int *) std::calloc(opt_onespace, sizeof(d->chr[0]));
+#else
+    d->chr = (unsigned char *) std::calloc(opt_onespace,
+                                            sizeof(d->chr[0]));
+#endif
+    if (d->chr == nullptr) {
+      fprintf(stderr, "Insufficient memory for map chr "
+              "(onespace=%d)\n", opt_onespace);
+      exit(1);
+    }
+  }
+}
+
+void mapdata_clear(MapData *d)
+{
+  mapdata_ensure_chr(d);
+  d->tip = 0;
+  d->surface = 0;
+  d->area = 0;
+  d->height = 0;
+#ifdef AREA_SUB
+  d->area_sub = 0;
+#endif
+  std::memset(d->chr, 0, sizeof(d->chr[0]) * opt_onespace);
+}
+
+void mapdata_copy(MapData *dst, const MapData *src)
+{
+  mapdata_ensure_chr(dst);
+  dst->tip = src->tip;
+  dst->surface = src->surface;
+  dst->area = src->area;
+  dst->height = src->height;
+#ifdef AREA_SUB
+  dst->area_sub = src->area_sub;
+#endif
+  if (src->chr != nullptr)
+    std::memcpy(dst->chr, src->chr, sizeof(dst->chr[0]) * opt_onespace);
+  else
+    std::memset(dst->chr, 0, sizeof(dst->chr[0]) * opt_onespace);
+}
+
+int mapdata_equal(const MapData *a, const MapData *b)
+{
+  if (a->tip != b->tip || a->surface != b->surface ||
+      a->area != b->area || a->height != b->height)
+    return 0;
+#ifdef AREA_SUB
+  if (a->area_sub != b->area_sub)
+    return 0;
+#endif
+  for (int i = 0; i < opt_onespace; i++) {
+    int ca = (a->chr != nullptr ? a->chr[i] : 0);
+    int cb = (b->chr != nullptr ? b->chr[i] : 0);
+    if (ca != cb)
+      return 0;
+  }
+  return 1;
+}
+
+int mapdata_view_equal(const MapData *a, const MapData *b, int cells)
+{
+  for (int i = 0; i < cells; i++)
+    if (!mapdata_equal(a + i, b + i))
+      return 0;
+  return 1;
+}
+
+void mapdata_view_copy(MapData *dst, const MapData *src, int cells)
+{
+  for (int i = 0; i < cells; i++)
+    mapdata_copy(dst + i, src + i);
+}
+
 /* cd / od と汎用フラグ・変数・gfbuf 系を phi.opt の件数で確保する。
    上限 (MAX_ENEMIES / MAX_OBJECTS) で静的確保すると、小さな世界でも
    cd だけで約2.3MBの bss を抱えるため。呼び出しは
@@ -5523,6 +5655,9 @@ void alloc_capacity()
     for (int i = 0; i < MAX_NTTYS + opt_enemies; i++) {
       cd[i].pvar = (int *) std::calloc(opt_pvars, sizeof(int));
       cd[i].svar = (int *) std::calloc(opt_svars, sizeof(int));
+      for (int vy = 0; vy < 5; vy++)
+        for (int vx = 0; vx < 5; vx++)
+          mapdata_ensure_chr(&(cd[i].view[vy][vx]));
       if (cd[i].pvar == nullptr || cd[i].svar == nullptr) {
         fprintf(stderr, "Insufficient memory for pvar/svar "
                 "(pvars=%d svars=%d)\n", opt_pvars, opt_svars);
@@ -5581,6 +5716,24 @@ void alloc_world_map()
   }
   for (y = 0; y < world_h; y++) {
     map[y] = (MapData *) std::calloc(world_w, sizeof(MapData));
+    if (map[y] != nullptr) {
+      /* 1マスのキャラ番号表を opt_onespace 件ずつ確保する
+         (第11段階)。行ごとに一括確保して各セルへ配る。 */
+#if MAX_ENEMIES > 191
+      short int *chrbuf = (short int *) std::calloc(
+          (size_t) world_w * opt_onespace, sizeof(short int));
+#else
+      unsigned char *chrbuf = (unsigned char *) std::calloc(
+          (size_t) world_w * opt_onespace, sizeof(unsigned char));
+#endif
+      if (chrbuf == nullptr) {
+        fprintf(stderr, "Insufficient memory for world map chr "
+                "(onespace=%d)\n", opt_onespace);
+        exit(1);
+      }
+      for (int x = 0; x < world_w; x++)
+        map[y][x].chr = chrbuf + (size_t) x * opt_onespace;
+    }
 #if MAX_OBJECTS > 0
 #if MAX_OBJECTS > 255
     dobj[y] = (unsigned short *) std::calloc(world_w, sizeof(unsigned short));
@@ -10400,10 +10553,10 @@ void   item_destruct()
       tax++;
     } else {
     /* add for variable multi characters in one space 20000721 */
-        for (i = 0; i < MAX_CHRS_INONE; i++)
+        for (i = 0; i < opt_onespace; i++)
             if (map[y][x].chr[i])
                 break;
-      if (i < MAX_CHRS_INONE ||
+      if (i < opt_onespace ||
     ((map[y][x].tip & TMASK) == T_BOX) ||
     ((map[y][x].tip & TMASK) == T_LBOX)) {
         f |= (is_trap(*ip) ? T_TRAP : T_ITEM);

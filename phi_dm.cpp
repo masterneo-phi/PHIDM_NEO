@@ -80,6 +80,7 @@ int    opt_gflags = GFLAG_MAX; /* phi.opt の gflags=N で上書き */
 int    opt_gvars = GVAR_MAX; /* phi.opt の gvars=N で上書き */
 int    opt_pvars = PVAR_MAX; /* phi.opt の pvars=N で上書き */
 int    opt_svars = SVAR_MAX; /* phi.opt の svars=N で上書き */
+int    opt_onespace = MAX_CHRS_INONE; /* phi.opt の onespace=N で上書き */
 PhiVariantParams variant_params; /* variant_init_defaults() で既定値を入れる */
 
 /* バージョン文字列。opt_noskill のとき末尾に " (No Skill)"、
@@ -835,11 +836,24 @@ int    main(int argc, char **argv)
 		  fd = cd[n].fd;
 		  sklbk = cd[n].skill; /* bug fix for skill clush 20021031 */
 		  int *pvbk = cd[n].pvar; /* y/z 配列も skill と同じく所有権を交換 (第10段階) */
+	  /* view の chr 配列も所有権を交換する (第11段階)。
+	     構造体コピーで別名化すると片方の視界更新が他方を壊す。 */
+	#if MAX_ENEMIES > 191
+	  short int *viewbk[5][5];
+	#else
+	  unsigned char *viewbk[5][5];
+	#endif
+	  for (int vy = 0; vy < 5; vy++)
+	    for (int vx = 0; vx < 5; vx++)
+	      viewbk[vy][vx] = cd[n].view[vy][vx].chr;
 		  int *svbk = cd[n].svar;
 		  std::memcpy(&(cd[n]), &(cd[i]), sizeof(CHRData));
 		  cd[i].skill = sklbk; /* bug fix for skill clush 20021031 */
 		  cd[i].pvar = pvbk;
 		  cd[i].svar = svbk;
+		  for (int vy = 0; vy < 5; vy++)
+		    for (int vx = 0; vx < 5; vx++)
+		      cd[i].view[vy][vx].chr = viewbk[vy][vx];
 		  cd[n].fd = fd;
 		  cd[n].cv = 0;
 		  cd[n].modef &= ~MD_M57; /* for client change from m57 */
@@ -1761,7 +1775,7 @@ void   write_companion(int n, int m, char *mes, int f)
 	  for (x = 0; x < 5; x++) {
   if (cd[n].view[y][x].tip == T_UNKNOWN)
 	continue;
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
 	if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
 	  continue;
 	if (j != n && j != m) {
@@ -1815,12 +1829,12 @@ void   set_view(int n)
 	}
   cd[n].view[y + 1][x + 2].surface = map[yy][xx].surface;
   cd[n].view[y + 1][x + 2].height = map[yy][xx].height;
-  for (i = 0; i < MAX_CHRS_INONE; i++)
+  for (i = 0; i < opt_onespace; i++)
 	cd[n].view[y + 1][x + 2].chr[i] = map[yy][xx].chr[i];
 
 	/* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
 	   消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
-	for (i = 0; i < MAX_CHRS_INONE; i++) {
+	for (i = 0; i < opt_onespace; i++) {
 	  int cj = cd[n].view[y + 1][x + 2].chr[i] - 1;
 	  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
 	    cd[n].view[y + 1][x + 2].chr[i] = 0;
@@ -2060,7 +2074,7 @@ void   dd_char(char *p, MapData d, int f)
   }
   if (f & 0x4) {
 	/* change for variable multi characters in one space 20000721 */
-	for (j = 0; j < MAX_CHRS_INONE; j++) {
+	for (j = 0; j < opt_onespace; j++) {
 	i = d.chr[j] - 1;
 	if (i >= 0)
 	  if ((i < MAX_NTTYS || *cd[i].name != ' ') && !TCN_VANISH(i)) {
@@ -2146,15 +2160,15 @@ void   print_map(int n, int f)
   }
   set_view(n);
   if(need_check
-	 || std::memcmp(&(last_view[n][0][0]), &(cd[n].view[0][0]),sizeof(MapData)*5*5)){
+	 || !mapdata_view_equal(&(last_view[n][0][0]), &(cd[n].view[0][0]), 5*5)){
 	need_check = 1;
-	std::memcpy(&(last_view[n][0][0]), &(cd[n].view[0][0]),sizeof(MapData)*5*5);
+	mapdata_view_copy(&(last_view[n][0][0]), &(cd[n].view[0][0]), 5*5);
   }
 
   for (y=k=0; y<5 && k<MAX_PRINT_NPC; y++)
 	for (x=0; x<5 && k<MAX_PRINT_NPC; x++) {
 	  l = 0;
-	  for (i = 0; i < MAX_CHRS_INONE && k < MAX_PRINT_NPC; i++) {
+	  for (i = 0; i < opt_onespace && k < MAX_PRINT_NPC; i++) {
 		if (IS_CLIENT_PHIWIN(n) && l >= 2) break;
   if ((j = cd[n].view[4-y][x].chr[i] - 1) < 0) continue;
   if (j != n && ((cd[j].name[0] != ' ' && !TCN_VANISH(j))
@@ -2232,7 +2246,7 @@ void   print_map(int n, int f)
 	  /* add for PhiWin aplication error 20000522 */
 	  if (IS_CLIENT_PHIWIN(n)) {
 		l = 0;
-		for (i = 0; i < MAX_CHRS_INONE; i++) {
+		for (i = 0; i < opt_onespace; i++) {
 		  j = map[yy][xx].chr[i] - 1; /* bug fix 20000701 */
 		  if (j>0 && j != n)
 			 l++;
@@ -2396,7 +2410,7 @@ int  check_pushobj_in(int x,int y)
 		return 1;
 	if (dobj[y][x]-1>=0)
 		return 1;
-	for (i = 0; i < MAX_CHRS_INONE; i++) {
+	for (i = 0; i < opt_onespace; i++) {
 	  if (map[y][x].chr[i] - 1 >= 0)
 	  	return 1;
 	}
@@ -2460,7 +2474,7 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
 		  break;
 		}
 	  }
-	  for (bj = 0; bj < MAX_CHRS_INONE; bj++) {
+	  for (bj = 0; bj < opt_onespace; bj++) {
 		bk = map[by2][bx2].chr[bj] - 1;
 		if (bk >= 0 && bk != n) {
 		  cng = 1;
@@ -2474,7 +2488,7 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
   /* add 'if' for lock message for gigant 20000621 */
   if (ex != sx || ey != sy) {
 	k = 0;
-	for (j = 0; j < MAX_CHRS_INONE; j++) {
+	for (j = 0; j < opt_onespace; j++) {
 	  i = map[ey][ex].chr[j] - 1;
 	  if (i >= 0 && i != n)
 		k++;
@@ -2488,7 +2502,7 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
 	}
 	if (k > 0) {
 	  if (sg_check(n)
-	|| k >= MAX_CHRS_INONE) {
+	|| k >= opt_onespace) {
 		cng = 1;
 		ex = sx;
 		ey = sy;
@@ -2593,7 +2607,7 @@ static void embed_chr(int n, int x, int y, int *conflict)
   if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return;
   d = &(map[y][x]);
-  for(i = 0; i < MAX_CHRS_INONE; i++) {
+  for(i = 0; i < opt_onespace; i++) {
 	if (d->chr[i] - 1 == n)
 	  return;
 	if (!(d->chr[i])) {
@@ -2701,7 +2715,7 @@ void   clear_chr_pos(int n, int x, int y)
   if (x < 0 || x >= world_w || y < 0 || y >= world_h)
     return;
   d = &(map[y][x]);
-  for(i = 0; i < MAX_CHRS_INONE; i++) {
+  for(i = 0; i < opt_onespace; i++) {
 	if (d->chr[i] - 1 == n) {
 	  d->chr[i] = 0;
 	  break;
@@ -2859,7 +2873,7 @@ void   input_analyze(int n, char *rbuf)
 	dmprintf(n,0,wbuf.data(),wbuf.size(),DMM_JOIN_GIVEUP);
 	write_companion(n,0,wbuf.data(),0);
 	cd[n].st = ST_COMMAND;
-	for (i = 0; i < MAX_CHRS_INONE; i++) {
+	for (i = 0; i < opt_onespace; i++) {
 		j = map[cd[n].y+py[cd[n].d]][cd[n].x+px[cd[n].d]].chr[i] - 1;
 		if (j < 0 || j >= MAX_NTTYS)
 			continue;
@@ -4414,7 +4428,7 @@ int    command_analyze(int n, char *com)
 	  else {
 	/* change for variable multi characters in one space 20000721 */
 		k = 0;
-		for (x = 0; x < MAX_CHRS_INONE; x++) {
+		for (x = 0; x < opt_onespace; x++) {
   l = map[cd[n].y][cd[n].x].chr[x] - 1;
   if (l >= 0 && l != n) {
 	i = l;

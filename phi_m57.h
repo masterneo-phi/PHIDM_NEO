@@ -4,7 +4,7 @@
 #ifndef __PHI_M57_H__
 #define __PHI_M57_H__
 
-#define UNSEE7(y,x)	{memset(&(view7[(y)][(x)]),'\0',sizeof(MapData)); view7[(y)][(x)].tip = T_UNKNOWN;}
+#define UNSEE7(y,x)	{mapdata_clear(&(view7[(y)][(x)])); view7[(y)][(x)].tip = T_UNKNOWN;}
 
 int is_visible(int,int);
 int flooritemtype(int,int);

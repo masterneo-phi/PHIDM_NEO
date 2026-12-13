@@ -34,7 +34,7 @@ extern int reflesh_last_map[MAX_NTTYS];
 extern int reflesh_objects;
 #endif
 
-#define UNSEE11(y,x)	{memset(&(view11[(y)][(x)]),'\0',sizeof(MapData)); view11[(y)][(x)].tip = T_UNKNOWN;}
+#define UNSEE11(y,x)	{mapdata_clear(&(view11[(y)][(x)])); view11[(y)][(x)].tip = T_UNKNOWN;}
 
 /* 視界の大きさ。set_view11() が 121 セルを近い順に埋める。 */
 constexpr int kViewSize = 11;
@@ -159,11 +159,11 @@ void   set_view11(int n)
         continue;
       }
       if (is_visible11(ox, oy)) {
-        std::memcpy(&(view11[oy + sp11][ox + kCenter]), &(map[yy][xx]), sizeof(MapData));
+        mapdata_copy(&(view11[oy + sp11][ox + kCenter]), &(map[yy][xx]));
 
   /* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
      消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
-  for (int ci = 0; ci < MAX_CHRS_INONE; ci++) {
+  for (int ci = 0; ci < opt_onespace; ci++) {
     int cj = view11[oy + sp11][ox + kCenter].chr[ci] - 1;
     if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
       view11[oy + sp11][ox + kCenter].chr[ci] = 0;
@@ -236,9 +236,9 @@ void   print_m121(int n, int f)
   }
 
   set_view11(n);
-  if (std::memcmp(&(last_view11[n][0][0]), &(view11[0][0]), sizeof(MapData) * 11 * 11)) {
+  if (!mapdata_view_equal(&(last_view11[n][0][0]), &(view11[0][0]), 11 * 11)) {
     need_check = 1;
-    std::memcpy(&(last_view11[n][0][0]), &(view11[0][0]), sizeof(MapData) * 11 * 11);
+    mapdata_view_copy(&(last_view11[n][0][0]), &(view11[0][0]), 11 * 11);
   }
 
   k = 0;
@@ -290,7 +290,7 @@ void   print_m121(int n, int f)
   for (int y = 0; y < 11 && k < MAX_PRINT_NPC; y++)
     for (int x = 0; x < 11 && k < MAX_PRINT_NPC; x++) {
       int l = 0;
-      for (int i = 0; i < MAX_CHRS_INONE && k < MAX_PRINT_NPC; i++) {
+      for (int i = 0; i < opt_onespace && k < MAX_PRINT_NPC; i++) {
         const int j = view11[10 - y][x].chr[i] - 1;
         if (j < 0)
           continue;

@@ -863,9 +863,13 @@ typedef struct authority_t {
 #define MS_ALL      0xffff
 
 /* add for multi character stay in one 20000721 */
+/* MAX_CHRS_INONE は既定値。実際の件数は phi.opt の onespace=N
+   (opt_onespace) で起動時に決まる (第11段階)。元々のDMでは
+   configure.sh の onespace 入力に上限が無かった。 */
 #ifndef MAX_CHRS_INONE
 #define MAX_CHRS_INONE 2
 #endif
+extern int    opt_onespace; /* phi.opt の onespace=N (1マスに入れるキャラ数) */
 
 /* MAP info added 20000705 */
 typedef struct maps {
@@ -877,12 +881,22 @@ typedef struct maps {
   unsigned char  area_sub;
 #endif
 #if MAX_ENEMIES > 191
-  short int      chr[MAX_CHRS_INONE]; /* キャラ番号 */
+  short int     *chr; /* キャラ番号 (opt_onespace 件、第11段階) */
 #else
-  unsigned char  chr[MAX_CHRS_INONE]; /* キャラ番号 */
+  unsigned char *chr; /* キャラ番号 (opt_onespace 件、第11段階) */
 #endif
 }       MapData;
-#define UNSEE(n,y,x)    {memset(&(cd[(n)].view[(y)][(x)]),'\0',sizeof(MapData)); cd[(n)].view[(y)][(x)].tip = T_UNKNOWN;}
+/* MapData.chr の確保・クリア・コピー・比較 (第11段階)。
+   chr はポインタなので、構造体の memcpy/memset/memcmp では
+   別名化・所有権喪失・ポインタ値比較になる。視界のコピーと
+   差分判定は必ずこの関数群を通すこと。 */
+void   mapdata_ensure_chr(MapData *d);
+void   mapdata_clear(MapData *d);
+void   mapdata_copy(MapData *dst, const MapData *src);
+int    mapdata_equal(const MapData *a, const MapData *b);
+int    mapdata_view_equal(const MapData *a, const MapData *b, int cells);
+void   mapdata_view_copy(MapData *dst, const MapData *src, int cells);
+#define UNSEE(n,y,x)    {mapdata_clear(&(cd[(n)].view[(y)][(x)])); cd[(n)].view[(y)][(x)].tip = T_UNKNOWN;}
 
 
 /* for variables 20010704 */
@@ -1150,6 +1164,7 @@ extern int    opt_gflags; /* phi.opt の gflags=N (汎用フラグ数、既定 G
 extern int    opt_gvars; /* phi.opt の gvars=N (汎用変数数、既定 GVAR_MAX) */
 extern int    opt_pvars; /* phi.opt の pvars=N (固有変数 y の数、既定 PVAR_MAX) */
 extern int    opt_svars; /* phi.opt の svars=N (保存変数 z の数、既定 SVAR_MAX) */
+extern int    opt_onespace; /* phi.opt の onespace=N (1マスのキャラ数、既定 MAX_CHRS_INONE) */
 /* 変種定義ファイル phi.variant のパラメーター (第8段階)。
    ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
    特殊DMのため対象外。技テーブルは variant_special_com /

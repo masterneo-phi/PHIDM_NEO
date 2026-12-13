@@ -48,7 +48,7 @@ char debug_buf[256];
 
 /* phi_m57.h の UNSEE7 と同一。見えないセルを空にして
  * T_UNKNOWN を立てる。 */
-#define UNSEE7(y,x)	{memset(&(view7[(y)][(x)]),'\0',sizeof(MapData)); view7[(y)][(x)].tip = T_UNKNOWN;}
+#define UNSEE7(y,x)	{mapdata_clear(&(view7[(y)][(x)])); view7[(y)][(x)].tip = T_UNKNOWN;}
 
 /* 視界の大きさ。set_view7() が 49 セルを近い順に埋める。 */
 constexpr int kViewSize = 7;
@@ -144,11 +144,11 @@ void   set_view7(int n)
 		continue;
       }
       if (is_visible(ox,oy)) {
-		std::memcpy(&(view7[oy+sp][ox+3]),&(map[yy][xx]),sizeof(MapData));
+		mapdata_copy(&(view7[oy+sp][ox+3]),&(map[yy][xx]));
 
 		/* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
 		   消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
-		for (int ci = 0; ci < MAX_CHRS_INONE; ci++) {
+		for (int ci = 0; ci < opt_onespace; ci++) {
 		  int cj = view7[oy+sp][ox+3].chr[ci] - 1;
 		  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
 		    view7[oy+sp][ox+3].chr[ci] = 0;
@@ -372,7 +372,7 @@ void   dd_m57(char *p, MapData *d, int f)
    * 接続キャラは常に、敵・NPC は名前が空白で始まらず、消えて
    * いない場合に印を付ける。 */
   if (f & 0x4) {
-    for (int j = 0; j < MAX_CHRS_INONE; j++) {
+    for (int j = 0; j < opt_onespace; j++) {
       const int i = d->chr[j] - 1;
       if (i >= 0 && (i < MAX_NTTYS || *cd[i].name != ' ') && !TCN_VANISH(i)) {
         *p = 'X';
@@ -428,9 +428,9 @@ void   print_m57(int n, int f)
   }
 
   set_view7(n);
-  if(std::memcmp(&(last_view7[n][0][0]), &(view7[0][0]),sizeof(MapData)*7*7)){
+  if(!mapdata_view_equal(&(last_view7[n][0][0]), &(view7[0][0]), 7*7)){
     need_check = 1;
-    std::memcpy(&(last_view7[n][0][0]), &(view7[0][0]),sizeof(MapData)*7*7);
+    mapdata_view_copy(&(last_view7[n][0][0]), &(view7[0][0]), 7*7);
   }
 
   k = 0;
@@ -484,7 +484,7 @@ void   print_m57(int n, int f)
   for (int y=0; y<7 && k<MAX_PRINT_NPC; y++)
     for (int x=0; x<7 && k<MAX_PRINT_NPC; x++) {
       int l = 0;
-      for (int i = 0; i < MAX_CHRS_INONE && k < MAX_PRINT_NPC; i++) {
+      for (int i = 0; i < opt_onespace && k < MAX_PRINT_NPC; i++) {
         const int j = view7[6-y][x].chr[i] - 1;
         if (j < 0)
           continue;
@@ -701,7 +701,7 @@ void eagleeye_m57(int n)
         continue;
       }
 	  /* add for item type on eagle 20021015 */
-	  std::memcpy(&eagle,&(map[cd[n].y + y][cd[n].x + x]),sizeof(MapData));
+	  mapdata_copy(&eagle,&(map[cd[n].y + y][cd[n].x + x]));
 	  eagle.tip &= ~T_ITEM7;
 	  eagle.tip |= flooritemtype(cd[n].x + x,cd[n].y + y) << 8;
       dd_m57(p, &eagle, 0x4);
