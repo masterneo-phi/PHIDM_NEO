@@ -36,6 +36,8 @@ void   set_tcp_nodelay(int id);
 void   close_server();
 /* 新規接続受け付け用ポートを閉じる */
 
+int    host_ip_match(char *pattern, char *ip);
+/* :H のドメイン名照合 (名前解決して IP と比較) */
 int    connect_server(char* ip_addr, int port);
 /* IP アドレス ip_addr ポート番号 port へ接続要求を出し、*/
 /* その接続の id を返す。接続に失敗すると、偽を返す。*/
@@ -57,6 +59,10 @@ void   write_line(int id, char *buf, int buf_size, int timeout);
 int    new_connect_check();
 /* 新規接続要求がある場合、その接続用の id を返す。*/
 /* 新規接続が無い場合は、負を返す。*/
+
+void   tcp_mark_authenticated(int id);
+/* ログイン等の認証が完了した接続であることを記録する。
+ * 未認証のまま一定時間経過した接続は切断される。 */
 
 void   connect_check(int timeout);
 /* 接続先へのバッファの吐き出し、バッファへの読み込みを */
