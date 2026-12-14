@@ -467,6 +467,39 @@ int set_server(int port){
 
 void close_server(){ if (IS_VALID_SOCKET(listen_fd)) { CLOSE_SOCKET(listen_fd); listen_fd = INVALID_SOCKET; } }
 
+int    host_ip_match(char *pattern, char *ip)
+{
+  /* :H のアドレス欄が素のドメイン名の場合に、名前解決して ip と
+     照合する (PHIDM NEO)。一致すれば -1、しなければ 0 を返す
+     (wildcmp と同じ返却値の流儀)。ワイルドカードを含むパターンと
+     IP リテラルは対象にしない (呼び出し側で照合済み)。 */
+  struct hostent *he;
+  char **addr;
+  int i, has_alpha;
+
+  has_alpha = 0;
+  for (i = 0; pattern[i] != '\0'; i++) {
+    if ((pattern[i] >= 'A' && pattern[i] <= 'Z') ||
+        (pattern[i] >= 'a' && pattern[i] <= 'z'))
+      has_alpha = 1;
+    else if (!((pattern[i] >= '0' && pattern[i] <= '9') ||
+               pattern[i] == '-' || pattern[i] == '.'))
+      return (0);
+  }
+  if (!has_alpha)
+    return (0);
+  he = gethostbyname(pattern);
+  if (he == nullptr || he->h_addrtype != AF_INET)
+    return (0);
+  for (addr = he->h_addr_list; *addr != nullptr; addr++) {
+    struct in_addr in;
+    std::memcpy(&in, *addr, sizeof(in));
+    if (!std::strcmp(inet_ntoa(in), ip))
+      return (-1);
+  }
+  return (0);
+}
+
 int    connect_server(char *addr, int port){
 #ifdef __USE_W32_SOCKETS
   unsigned long argp = 1;
@@ -476,7 +509,15 @@ int    connect_server(char *addr, int port){
   SOCKET fd;
   if ((n = new_client_id()) < 0) return -1;
   saddr.sin_family = AF_INET;
-  if ((saddr.sin_addr.s_addr = inet_addr(addr)) == INADDR_NONE) return -1;
+  if ((saddr.sin_addr.s_addr = inet_addr(addr)) == INADDR_NONE) {
+    /* IP アドレスでなければドメイン名として解決する (phi.td の
+     * ゲート宛先にドメイン名を書けるように)。解決できなければ
+     * 従来どおり失敗として扱う。 */
+    struct hostent *he = gethostbyname(addr);
+    if (he == nullptr || he->h_addrtype != AF_INET || he->h_addr_list[0] == nullptr)
+      return -1;
+    std::memcpy(&saddr.sin_addr, he->h_addr_list[0], sizeof(saddr.sin_addr));
+  }
   saddr.sin_port = htons(port);
   if (!IS_VALID_SOCKET(fd = socket(AF_INET, SOCK_STREAM, 0))) return -1;
 #ifdef __USE_W32_SOCKETS

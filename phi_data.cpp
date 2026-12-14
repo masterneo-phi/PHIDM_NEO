@@ -867,6 +867,12 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
   int    i, cn;
   std::array<char, 256> buf;
 
+  if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+    snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
+      ,*x, *y, authority, name, ip);
+    log_print(buf.data());
+    return (0);   /* 座標が範囲外なので却下 */
+  }
   i = 0;
   for (cn = 0; cn < gatemax; cn++) {
     if (gatedata[cn] == nullptr)
@@ -880,7 +886,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       continue;
     if (!wildcmp(gatedata[cn][4].dp, name)) /* ランド名チェック */
       continue;
-    if (!wildcmp(gatedata[cn][5].dp, ip)) /* IP チェック */
+    if (!wildcmp(gatedata[cn][5].dp, ip) && !host_ip_match(gatedata[cn][5].dp, ip)) /* IP チェック (素のドメイン名は解決して照合) */
       continue;
     /* とりあえずポート無視 */
 
@@ -889,6 +895,12 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       *x = gatedata[cn][1].di;  /* 指定座標にシフト */
     if (gatedata[cn][2].di != 0)
       *y = gatedata[cn][2].di;  /* 指定座標にシフト */
+    if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+      snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
+        ,*x, *y, authority, name, ip);
+      log_print(buf.data());
+      return (0);   /* 座標が範囲外なので却下 */
+    }
       if ((fld[map[*y][*x].area].flag) & FF_GATE) {
   snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
     ,*x, *y, authority, name, ip);
@@ -1020,7 +1032,7 @@ char  *select_password(char *name, char *ip)
       continue;
     if (!wildcmp(gatedata[cn][4].dp, name)) /* ランド名チェック */
       continue;
-    if (!wildcmp(gatedata[cn][5].dp, ip)) /* IP チェック */
+    if (!wildcmp(gatedata[cn][5].dp, ip) && !host_ip_match(gatedata[cn][5].dp, ip)) /* IP チェック (素のドメイン名は解決して照合) */
       continue;
     p = gatedata[cn][6].dp;
     break;
@@ -3260,6 +3272,287 @@ int  load_id_in_circle(int x,int y)
 /*----------------------------------
   フロアデータの読み込み
 ----------------------------------*/
+
+/* ------------------------------------------------------------------ */
+/* 起動時のデータ安全チェックと、保存の有限リトライ (PHIDM NEO 追加)  */
+/* ------------------------------------------------------------------ */
+
+/* グリッド形式ファイルの先頭行の幅をマス数で返す。
+   ファイルがなければ -1、空なら 0、行長が rowchars で割り切れ
+   なければ -2 を返す。 */
+static int grid_first_line_cells(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  if (std::fgets(line.data(), (int) line.size(), fp) == nullptr) {
+    std::fclose(fp);
+    return (0);
+  }
+  std::fclose(fp);
+  len = (long) std::strlen(line.data());
+  while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+    len--;
+  if (len % rowchars != 0)
+    return (-2);
+  return ((int) (len / rowchars));
+}
+
+/* グリッド形式ファイルの、':' で始まる行より前に現れる最も長い行の
+   幅をマス数で返す。ファイルがなければ -1、割り切れない行があれば
+   -2 を返す。 */
+static int grid_max_line_cells(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+  int maxc, c;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  maxc = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (line[0] == ':')
+      break;
+    len = (long) std::strlen(line.data());
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+      len--;
+    if (len == 0)
+      continue;
+    if (len % rowchars != 0) {
+      std::fclose(fp);
+      return (-2);
+    }
+    c = (int) (len / rowchars);
+    if (c > maxc)
+      maxc = c;
+  }
+  std::fclose(fp);
+  return (maxc);
+}
+
+/* 既存ファイルが書き込み可能かを、追記オープンで確かめる
+   (内容は変えない)。ファイルが無ければ 0 (問題なし) を返す。 */
+static int file_not_writable(const char *fnm)
+{
+  FILE *fp;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (0);
+  std::fclose(fp);
+  fp = std::fopen(fnm, "ab");
+  if (fp == nullptr)
+    return (1);
+  std::fclose(fp);
+  return (0);
+}
+
+/* データを守るために起動を止める。理由はコンソールとログの両方へ。 */
+static void data_check_stop(const char *msg)
+{
+  std::fprintf(stderr, "Data check: %s\n", msg);
+  std::fprintf(stderr,
+    "Data check: Aborting startup to protect the world data.\n");
+  log_print((char *) msg);
+  log_print((char *) "data-check: startup aborted");
+  std::exit(1);
+}
+
+static void data_check_warn(const char *msg)
+{
+  std::fprintf(stderr, "Data check: %s\n", msg);
+  log_print((char *) msg);
+}
+
+/* phi.od の :O 行数を数える (なければ -1) */
+static int count_od_lines()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int n;
+
+  fp = std::fopen("phi.od", "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (line[0] == ':' && line[1] == 'O')
+      n++;
+  }
+  std::fclose(fp);
+  return (n);
+}
+
+/* phi.ed の敵種別数を数える (load_ed_o の第1パスと同じ数え方。
+   なければ -1) */
+static int count_ed_blocks()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int n, in_block;
+
+  fp = std::fopen("phi.ed", "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  in_block = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    if (!in_block) {
+      if (line[0] == '.')
+        break;
+      if (line[0] == ':') {
+        n++;
+        in_block = 1;
+      }
+    } else {
+      if (line[0] == '.')
+        in_block = 0;
+    }
+  }
+  std::fclose(fp);
+  return (n);
+}
+
+/* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
+   書き込みできないデータのまま起動して保存の段で止まったり
+   しないように、データを読み込む前に確かめる。 */
+void startup_data_check()
+{
+  std::array<char, 512> msg;
+  int c, n, i;
+  FILE *fp;
+  static const char *save_files[] = {
+    "phi.td", "phi.dd", "phi.cd", "phi.bd", "phi.sav",
+    "phi.sd", "phi.od", "phi.id", "phi.qst", "phi.pet"
+  };
+
+  /* サイズ照合。phi.dd は保存で書き戻されるため、先頭行の幅が
+     ビルドの MAX_X と一致しなければ止める (幅の狭いファイルも、
+     広い側のセルにゴミが入ったまま保存されて壊れる)。 */
+  c = grid_first_line_cells("phi.dd", 2);
+  if (c >= 0 && c != MAX_X) {
+    snprintf(msg.data(), msg.size(),
+      "phi.dd width mismatch: file is %d cells wide but this DM is built for MAX_X=%d.",
+      c, MAX_X);
+    data_check_stop(msg.data());
+  } else if (c == -2) {
+    data_check_stop("phi.dd has an irregular first line length.");
+  }
+  /* phi.fd は行の不足や短い行を読み込み側が許容し、書き戻されも
+     しないので、ビルドの行幅より長い行がある場合だけ止める */
+  c = grid_max_line_cells("phi.fd",
+#ifdef AREA_SUB
+      3);
+#else
+      2);
+#endif
+  if (c > MAX_X) {
+    snprintf(msg.data(), msg.size(),
+      "phi.fd width mismatch: file has %d cells wide lines but this DM is built for MAX_X=%d.",
+      c, MAX_X);
+    data_check_stop(msg.data());
+  } else if (c == -2) {
+    data_check_stop("phi.fd has an irregular line length.");
+  }
+  /* phi.ddx は起動時には読まれない (拡張コマンドで適用される) ので、
+     幅が合わない場合は警告だけにする */
+  c = grid_first_line_cells("phi.ddx", 2);
+  if ((c >= 0 && c != MAX_X) || c == -2) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.ddx width mismatch: file does not match MAX_X=%d of this DM.",
+      MAX_X);
+    data_check_warn(msg.data());
+  }
+
+  /* 保存対象ファイルとフォルダの書き込み可否。書けなければ止める */
+  for (i = 0; i < (int) (sizeof(save_files) / sizeof(save_files[0])); i++) {
+    if (file_not_writable(save_files[i])) {
+      snprintf(msg.data(), msg.size(),
+        "%s is not writable. Check the owner and permissions of the world data.",
+        save_files[i]);
+      data_check_stop(msg.data());
+    }
+  }
+  fp = std::fopen(".phi_dm_wcheck", "wb");
+  if (fp == nullptr) {
+    data_check_stop(
+      "The world data directory is not writable. Check the owner and permissions.");
+  }
+  std::fclose(fp);
+  std::remove(".phi_dm_wcheck");
+
+  /* 上限超えの警告 (起動は止めない) */
+  n = count_od_lines();
+  if (n > MAX_OBJECTS) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.od has %d :O lines but MAX_OBJECTS is %d. Excess objects are not loaded.",
+      n, MAX_OBJECTS);
+    data_check_warn(msg.data());
+  }
+  n = count_ed_blocks();
+  if (n > MAX_ENEMIES) {
+    snprintf(msg.data(), msg.size(),
+      "Warning: phi.ed has %d enemy types but MAX_ENEMIES is %d. Excess types are excluded from some spawn processing.",
+      n, MAX_ENEMIES);
+    data_check_warn(msg.data());
+  }
+}
+
+/* 保存の有限リトライ。旧来の while (!save_cd(...)) の形は、書き込み
+   できないファイルがあると無限に空回りしてサーバ全体が応答しなく
+   なる (所有者・権限の違うファイルで実際に発生した)。3 回まで試し、
+   駄目ならログに残して諦める。 */
+int save_cd_safe(int n, int f)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (save_cd(n, f))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : save_cd failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
+int save_sav_safe(int n)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (save_sav(n))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : save_sav failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
+int backup_cd_safe(int n)
+{
+  int i;
+  std::array<char, 256> msg;
+
+  for (i = 0; i < 3; i++) {
+    if (backup_cd(n))
+      return (1);
+  }
+  snprintf(msg.data(), msg.size(),
+    "save-err : backup_cd failed (uid=%s)", cd[n].uid);
+  log_print(msg.data());
+  return (0);
+}
+
 void   load_fd()
 {
   int    x, y, i, j;
@@ -3948,6 +4241,8 @@ void   load_td_swt()
       case 11:      /* あるレベルに達してない時 */
       case 16:      /* 無言プレート */
       case 25:      /* ADD スイッチデータ追加 2005/11/26 Savarl.F */
+      case 93:    /* プレイヤー専用プレート (PHIDM NEO extension) */
+      case 94:    /* NPC専用プレート (PHIDM NEO extension) */
   abf[lpt++].di = decimal_load(2, &p);  /* レベル種類 */
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
       if (i == 25) {
@@ -3968,6 +4263,10 @@ void   load_td_swt()
 		SKIP_SPACE(p);
         abf[lpt++].dc = *p++; /* 条件式 */
         abf[lpt++].di = decimal_load(4, &p);     /* チェック値 */
+        /* PHIDM NEO extension: ステータス条件 2/3 は直後に変動量下限
+           (4桁) が続く。0/1 の従来レコードは従来どおり読み込める。 */
+        if (abf[lpt - 3].di >= 2)
+          abf[lpt++].di = decimal_load(4, &p);   /* 変動量下限 */
       }
       /* ↑ADD */
   break;
@@ -4335,6 +4634,8 @@ void   load_td_swt()
       case 66:    /* FX スイッチ (PHIDM NEO extension) */
       case 67:    /* FX スイッチ (PHIDM NEO extension) */
       case 68:    /* FX スイッチ (PHIDM NEO extension) */
+      case 69:    /* FX スイッチ: 効果音 (PHIDM NEO extension) */
+      case 70:    /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
   SKIP_SPACE(p);
   if (*p == '\"') {
     p++;
@@ -6320,7 +6621,7 @@ void hub_neutralize(int n, const char *name)
   }
   erase_chrex(cd[n].extension);
   cd[n].extension = nullptr;
-  cd[n].name = findstr((char *) (name ? name : ""));
+  cd[n].name = findstr((char *)(name ? name : ""));
   cd[n].cg = cd[n].ocg = nullptr;
   for (i = 0; i < MAX_LEVEL; i++)
     cd[n].lv[i] = 0;
@@ -6435,6 +6736,8 @@ int hub_departure(int n, int cn)
   std::array<char, 32> nm;
   int    mark = hub_gatemark ? hub_gatemark[cn] : 0;
   const char *file, *other;
+  int    px, py, pd, pix, piy, mf, r;
+
   /* Hub DM: a master character (exp max) never leaves through a
      gate -- the same rule stock load_gate applies after the swap
      (DMM_TRANS_NO_MASTER). Refuse before swapping so the master
@@ -6446,21 +6749,6 @@ int hub_departure(int n, int cn)
     log_print(lbuf.data());
     return (0);
   }
-  if (mark != 'A' && mark != 'B' && hub_gatemark != nullptr) {
-    int k;
-    for (k = 0; k < gatemax; k++) {
-      if (gatedata[k] == nullptr || k == cn)
-        continue;
-      if (gatedata[k][1].di == gatedata[cn][1].di &&
-          gatedata[k][2].di == gatedata[cn][2].di &&
-          (hub_gatemark[k] == 'A' || hub_gatemark[k] == 'B')) {
-        mark = hub_gatemark[k];
-        break;
-      }
-    }
-  }
-  int    px, py, pd, pix, piy, mf, r;
-
   if (mark != 'A' && mark != 'B') {
     dmcheck_write(n, DMM_HUB_GATE_DENIED);
     snprintf(lbuf.data(), lbuf.size(),
@@ -6556,8 +6844,6 @@ int hub_login(int n)
         && !std::strcmp(cd[n].uid, cd[i].uid))
       return (-1);
   hub_neutralize(n, nm.data());
-  cd[n].type = CT_NORMAL;   /* Hub DM: enter the world as a normal (neutral) character */
-  cd[n].wt = 0;             /* Hub DM: clear the pre-login timeout left by init_connected_cd */
   cd[n].x = cd[n].ix = addx;
   cd[n].y = cd[n].iy = addy;
   cd[n].st = ST_COMMAND;
@@ -6570,7 +6856,7 @@ void   load_gate(int n, int gn)
 {
   std::array<char, 256> wbuf;
   char   *pb;
-  std::array<char, 32> nm;
+  std::array<char, 64> nm;
   /* land は CPYSTR の宛先のため C 配列のまま */
   char   land[32];
   int    x, y;
@@ -6629,7 +6915,7 @@ void   load_gate(int n, int gn)
   return;
       }
       pb = gatedata[cn][6].dp;
-      loadstr(nm.data(), &pb, ' ', 32);/* ip */
+      loadstr(nm.data(), &pb, ' ', 64);/* ip */
       if(!export_item_check(n, cd[n].x, cd[n].y, cd[n].str, nm.data(), 'G'))
   return;
       SKIP_SPACE(pb);
@@ -6720,12 +7006,12 @@ void   load_gate(int n, int gn)
       else
   snprintf(cd[j].str, sizeof(cd[j].str),"#ch-srv %s %05i\n", nm.data(), port);
 
-      while (!backup_cd(n));
-      while (!save_sav(n)); /* for saved flags 20010622 */
+      backup_cd_safe(n);
+      save_sav_safe(n); /* for saved flags 20010622 */
       qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
       pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
       if (!hub_enabled)
-        while (!save_cd(n, 1)); /* Hub DM: never store real records in phi.cd */
+        save_cd_safe(n, 1); /* Hub DM: never store real records in phi.cd */
       cd[n].type = CT_NOEXIST;
       cd[n].st = ST_TRYRESERVE; /* ST_TRANSFER; change against abnomal process sequence 20000725 */
       cd[n].wt = 600;
@@ -6743,7 +7029,8 @@ int    get_gate(char *p, int f, int n)
   FILE  *rfp, *wfp;
   /* buf は CPYSTR の宛先のため C 配列のまま */
   char   buf[256];
-  std::array<char, 32> nm, nm1, nm2;
+  std::array<char, 64> nm;
+  std::array<char, 32> nm1, nm2;
   char   *t;
   std::array<char, 32> password;
   int    x, y, xx, yy, xxx, yyy, i;
@@ -6756,7 +7043,7 @@ int    get_gate(char *p, int f, int n)
   SKIP_SPACE(t);
   loadstr(nm1.data(), &t, DSPACE, 32); /* land name */
   SKIP_SPACE(t);
-  loadstr(nm.data(), &t, ' ', 32); /* ip address */
+  loadstr(nm.data(), &t, ' ', 64); /* ip address */
   SKIP_SPACE(t);
   i = std::atoi(t);      /* port */
   if (i <= 0)
@@ -6952,7 +7239,7 @@ void   put_gaten(int n, int f)
     if (*p == '-')
       continue;
     SKIP_SPACE(p);
-    loadstr(nm.data(), &p, ' ', 32);
+    loadstr(nm.data(), &p, ' ', 256);
     i = std::atoi(p);
     if (i <= 0)
       i = SERV_TCP_PORT;
@@ -7027,7 +7314,7 @@ void   put_gate(int f)
     SKIP_SPACE(p);
     if (*p == '-')
       continue;
-    loadstr(nm.data(), &p, ' ', 32);
+    loadstr(nm.data(), &p, ' ', 64);
     SKIP_SPACE(p);
     i = std::atoi(p);
     if (i <= 0)
@@ -7092,7 +7379,7 @@ void   send_down()
       p++;   /* Hub DM: :GA / :GB shifts the land name by one */
     loadstr(nm1.data(), &p, DSPACE, 32); /* 世界名称 */
     SKIP_SPACE(p);
-    loadstr(nm.data(), &p, ' ', 32); /* IP アドレス */
+    loadstr(nm.data(), &p, ' ', 64); /* IP アドレス */
     if (nm[0] == '-')
       continue;
     SKIP_SPACE(p);
@@ -7137,7 +7424,7 @@ static int hall_parse_line(char *p, char *cat, char *uid, char *name, char *date
 /*----------------------------------
   DM演出 (FX) 拡張 (PHIDM NEO extension)
 
-  スイッチ動作 63〜68 / :A チェーン type 3 (本文 z) / Lua dm.fx.* の
+  スイッチ動作 63〜70 / :A チェーン type 3 (本文 z) / Lua dm.fx.* の
   共通送信部。ペイロード (kind から始まる文字列) を "#fx <payload>"
   行にして、対象キャラが MD_FX を申告している時だけ送る。
   世界データ由来の文字列を dmprintf の書式として渡すことは絶対に
@@ -7387,7 +7674,7 @@ int fx_send_payload(int n, const char *payload)
   return (1);
 }
 
-/* スイッチ動作 63〜68 の実行。引数は引用符文字列 1 つで、中身は
+/* スイッチ動作 63〜70 の実行。引数は引用符文字列 1 つで、中身は
    対応する #fx 行の引数部と同文。 */
 static void fx_switch_action(int n, int act, const char *arg)
 {
@@ -7434,6 +7721,14 @@ static void fx_switch_action(int n, int act, const char *arg)
     break;
   case 68:  /* 放射発光: "<dur>" */
     snprintf(buf, sizeof(buf), "glow %s", arg);
+    fx_send_payload(n, buf);
+    break;
+  case 69:  /* 効果音: "<name> [count interval]" (回数・間隔は任意) */
+    snprintf(buf, sizeof(buf), "se %s", arg);
+    fx_send_payload(n, buf);
+    break;
+  case 70:  /* BGM変更: "<name>" / "off" (エリア BGM へ戻す) */
+    snprintf(buf, sizeof(buf), "bgm %s", arg);
     fx_send_payload(n, buf);
     break;
   default:
@@ -7984,6 +8279,12 @@ void npc_action_effect(int n, int sx, int sy, int f, int l)
   }
 }
 
+/* 条件25 (HP/MP 境界交差) の変動文脈 (PHIDM NEO extension)。
+ * phi_calc.cpp の check_switch25() が評価直前に設定し、評価後に戻す。 */
+int sw25_change_kind = -1;
+int sw25_change_old = 0;
+int sw25_change_new = 0;
+
 int   load_switch(int n, int sx, int sy, int f)
 {
   ItemData id;
@@ -8019,6 +8320,8 @@ int   load_switch(int n, int sx, int sy, int f)
       j = 1;      /* 職業・性別も踏んだときチェック (PHIDM NEO extension) */
     if (j == 92)
       j = 1;      /* ペットも踏んだときチェック (PHIDM NEO extension) */
+    if (j == 93 || j == 94)
+      j = 1;      /* プレイヤー専用/NPC専用も踏んだときチェック (PHIDM NEO extension) */
     if (j == 9)
       j = 4;      /* 置いたときチェック */
     if (j == 12 || j == 20)
@@ -8088,6 +8391,22 @@ int   load_switch(int n, int sx, int sy, int f)
       if (k == 2 && pet_active(n))
         continue;
       if (k != 0 && k != 1 && k != 2)
+        continue;
+      break;
+    case 93: /* プレイヤー専用プレート (PHIDM NEO extension) */
+      lpt += 2;   /* パラメータ (未使用、条件06と同形) */
+      /* 実接続のプレイヤーだけが対象。判定は条件25と同じ
+         (プレイヤースロット範囲内かつ CT_NORMAL)。タイプ00の
+         村人等の NPC は敵配列側にいるため、ここには来ない。 */
+      if (!(n < MAX_NTTYS && cd[n].type == CT_NORMAL))
+        continue;
+      break;
+    case 94: /* NPC専用プレート (PHIDM NEO extension) */
+      lpt += 2;   /* パラメータ (未使用、条件06と同形) */
+      /* 条件93の反転。敵配列側のキャラクタ (モンスター・村人・
+         召喚クリーチャー) だけが対象。ペットは独立したキャラ
+         ではないため、どちらの条件でも踏む側にはならない。 */
+      if (n < MAX_NTTYS && cd[n].type == CT_NORMAL)
         continue;
       break;
     case 1:     /* あるレベルに達した時 */
@@ -8182,32 +8501,41 @@ int   load_switch(int n, int sx, int sy, int f)
       }
 
       /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
-      if (i == 25) {  /* 現在の HP/MP チェック */
+      if (i == 25) {  /* HP/MP 境界交差チェック (PHIDM NEO extension) */
         if (m == 1)
-          continue;
+          continue;   /* レベルゲート不成立 */
 
-        j   = swtd[cn][lpt++].di;
-		exp = swtd[cn][lpt++].dc;
-        k   = swtd[cn][lpt++].di;
-        if (exp == '>') {
-		  m = 0; /* yori ue チェック */;
-		  k++;   /* izyou deha nai */
-		} else if (exp == '<') {
-		  m = 1; /* yori sita チェック */;
-		} else {
-		  m = 0; /* yori ue チェック */;
-		}
+        j   = swtd[cn][lpt++].di;   /* 0=HP 1=MP 2=HP+変動量 3=MP+変動量 */
+		exp = swtd[cn][lpt++].dc;  /* 条件式 (> または <) */
+        k   = swtd[cn][lpt++].di;   /* 境界値 */
+        {
+          int mag25 = (j >= 2) ? swtd[cn][lpt++].di : 0;  /* 変動量下限 */
+          int d25;
 
-        switch (j) {
-        case 0: /* 現在HP */
-          if (cd[n].hp < k)
-            m = 1 - m;
-          break;
-        case 1: /* 現在MP */
-          if (cd[n].mp < k)
-            m = 1 - m;
-          break;
+          /* 変動した種別 (HP/MP) が一致しないレコードは起動しない */
+          if (sw25_change_kind != (j & 1))
+            continue;
+          /* 境界を跨いだ時だけ起動する: < は「境界値以下に減少した
+             時」、> は「境界値以上に増加した時」で、境界値ちょうどに
+             着地した場合も交差に数える。変動前から領域内にいた場合
+             (境界値ちょうどから更に内側へ動いた場合を含む) と、
+             領域から出る変動では起動しない。 */
+          if (exp == '<') {
+            if (sw25_change_old <= k || sw25_change_new > k)
+              continue;
+          } else {  /* '>' (それ以外も原典互換で '>' 扱い) */
+            if (sw25_change_old >= k || sw25_change_new < k)
+              continue;
+          }
+          /* 変動量下限: 跨いだ一回の変動の大きさが下限未満なら
+             起動しない (下限 0 は不問で、従来レコードの動作)。 */
+          d25 = sw25_change_new - sw25_change_old;
+          if (d25 < 0)
+            d25 = -d25;
+          if (d25 < mag25)
+            continue;
         }
+        m = 0;
       }
       /* ↑ADD */
 
@@ -8537,6 +8865,12 @@ int   load_switch(int n, int sx, int sy, int f)
       break;
     case 68:    /* FX: 放射発光 (PHIDM NEO extension) */
       fx_switch_action(n, 68, swtd[cn][lpt++].dp);
+      break;
+    case 69:    /* FX: 効果音 (PHIDM NEO extension) */
+      fx_switch_action(n, 69, swtd[cn][lpt++].dp);
+      break;
+    case 70:    /* FX: BGM変更 (PHIDM NEO extension) */
+      fx_switch_action(n, 70, swtd[cn][lpt++].dp);
       break;
     case 16:         /* 特殊範囲メッセージ added by Qajin 20000102 */
       switch (swtd[cn][lpt++].di) {
@@ -10028,7 +10362,23 @@ void   str_gc()
   case 6:   /* 無言プレート */
   case 11:    /* あるレベルに達していない時 */
   case 16:    /* 無言プレート */
-  case 25:  /* ADD スイッチデータ追加 2005/12/29 Savarl.F */
+  case 93:  /* プレイヤー専用プレート (PHIDM NEO extension) */
+  case 94:  /* NPC専用プレート (PHIDM NEO extension) */
+    j += 2;
+    break;
+  case 25:  /* HP/MP 境界チェック (ADD スイッチデータ追加 2005/12/29 Savarl.F):
+               レベル条件 (種類・条件式・値) + ステータス条件
+               (種別・条件式・チェック値) の複合で、パラメータは 6 個。
+               ステータス種別 2/3 では変動量下限がもう 1 個続く */
+    j += 6;
+    if (swtd[i][j - 3].di >= 2)
+      j += 1;
+    break;
+  case 91:  /* 実時間 (PHIDM NEO extension) */
+    j += 4;
+    break;
+  case 80:  /* 職業・性別 (PHIDM NEO extension) */
+  case 92:  /* ペット (PHIDM NEO extension) */
     j += 2;
     break;
   case 3:   /* 特定のメッセージを話した時 */
@@ -10083,7 +10433,6 @@ void   str_gc()
   case 90:  /* ログ */
   case 11:  /* 広範囲地形変化 added 20000102 */
   case 7:   /* クリーチャー発生スイッチ */
-  case 14:
   case 15:  /* added by Qajin 19991224 */
   case 21: /* オブジェクト移動 */
   case 22: /* オブジェクト非表示 */
@@ -10098,11 +10447,14 @@ void   str_gc()
   case 66:  /* FX スイッチ (PHIDM NEO extension) */
   case 67:  /* FX スイッチ (PHIDM NEO extension) */
   case 68:  /* FX スイッチ (PHIDM NEO extension) */
+  case 69:  /* FX スイッチ: 効果音 (PHIDM NEO extension) */
+  case 70:  /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
     }
     break;
   case 4:   /* アイテム出現 */
+  case 14:  /* アイテム出現 (動作4と同形。拡張データもマークする) */
   case 44:   /* add for キャラ位置アイテム出現　by NEO 2005/01/08　*/
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
@@ -10143,7 +10495,10 @@ void   str_gc()
 
   /* add for quick message search 20030501 */
   for(i=0;i<msgn;i++) {
-    if(msgd[i].type == 0 || msgd[i].type == 3) {
+    if(msgd[i].type == 0 || msgd[i].type == 3
+      || msgd[i].type == 4 || msgd[i].type == 5) {
+      /* type 4/5 は :A 拡張 (y=Yes/No, s=選択肢) で data.mesg に文字列を持つので、
+         マークしないと str_gc のたびに解放されて表示時に宙ぶらりんになる */
       if ((dp = msgd[i].data.mesg) != nullptr) {
         findstrdata(dp)->c = -1;
       }

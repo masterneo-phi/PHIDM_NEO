@@ -827,6 +827,37 @@ static int l_fx_glow(lua_State *L)
   return 1;
 }
 
+static int l_fx_se(lua_State *L)
+{
+  const char *name = luaL_checkstring(L, 1);
+  long count = (long) luaL_optinteger(L, 2, 1);
+  long interval = (long) luaL_optinteger(L, 3, 1000);
+  char buf[256];
+  int ok = 0;
+  if (cls_cur >= 0) {
+    if (count > 1)
+      snprintf(buf, sizeof(buf), "se %s %ld %ld", name, count, interval);
+    else
+      snprintf(buf, sizeof(buf), "se %s", name);
+    ok = fx_send_payload(cls_cur, buf);
+  }
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
+static int l_fx_bgm(lua_State *L)
+{
+  const char *name = luaL_checkstring(L, 1);
+  char buf[256];
+  int ok = 0;
+  if (cls_cur >= 0) {
+    snprintf(buf, sizeof(buf), "bgm %s", name);
+    ok = fx_send_payload(cls_cur, buf);
+  }
+  lua_pushboolean(L, ok);
+  return 1;
+}
+
 static const luaL_Reg fxlib[] = {
   {"text", l_fx_text},
   {"textoff", l_fx_textoff},
@@ -835,6 +866,8 @@ static const luaL_Reg fxlib[] = {
   {"img", l_fx_img},
   {"shake", l_fx_shake},
   {"glow", l_fx_glow},
+  {"se", l_fx_se},
+  {"bgm", l_fx_bgm},
   {nullptr, nullptr}
 };
 
@@ -1221,8 +1254,12 @@ int jb_matk_rate(int n)
 }
 
 /* A GP income amount with the merchant bonus applied. Applied at
- * the moments GP flows in as earnings: ground money pickup, jewel
- * exchange and robbery. Switch-spawned GP is deliberately not
+ * the moments GP flows in as earnings: ground money pickup and
+ * robbery. Jewel exchange is deliberately NOT routed through
+ * here: a par-valued currency item (face = purchase price)
+ * cycled through a world exchanger would mint the bonus out of
+ * tax for free, so exchange always pays exactly face x cirate
+ * (excluded since v2.3.2). Switch-spawned GP is deliberately not
  * routed through here at its spawn point (it is paid from tax by
  * the world), but ground money is indistinguishable at pickup
  * time, so spawned money picked up off the ground is bonused too. */
@@ -1877,10 +1914,12 @@ static void pet_pt_load(int *clamped)
 
 /* ---------------- phi.pet records ---------------- */
 
-void pet_load(void)
+/* Reload the phi.pt tuning only: the master spell "Load pt".
+ * The phi.pet records are per-character runtime state and are
+ * deliberately not reloaded here, mirroring "Load class", which
+ * reloads phi.cls but leaves the phi.qst string store alone. */
+void pet_pt_reload(void)
 {
-  pet_store.clear();
-  pet_loaded = 1;
   pet_cfg_defaults();
   int clamped = 0;
   pet_pt_load(&clamped);
@@ -1892,6 +1931,13 @@ void pet_load(void)
                   clamped);
     log_print(lbuf);
   }
+}
+
+void pet_load(void)
+{
+  pet_store.clear();
+  pet_loaded = 1;
+  pet_pt_reload();
   FILE *fp = efopen((char *)pet_file, (char *)"rb");
   if (!fp) {
     log_print((char *)"pet      : phi.pet not found"

@@ -36,6 +36,8 @@ void   set_tcp_nodelay(int id);
 void   close_server();
 /* 新規接続受け付け用ポートを閉じる */
 
+int    host_ip_match(char *pattern, char *ip);
+/* :H のドメイン名照合 (名前解決して IP と比較) */
 int    connect_server(char* ip_addr, int port);
 /* IP アドレス ip_addr ポート番号 port へ接続要求を出し、*/
 /* その接続の id を返す。接続に失敗すると、偽を返す。*/

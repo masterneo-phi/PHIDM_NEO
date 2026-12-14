@@ -328,6 +328,7 @@ int    main(int argc, char **argv)
   CPYSTR(timestr, (char *) asctime(sttime));
   min =   (int) (timestr[14] - '0') * 10 + (int) (timestr[15] - '0');		/* bug fix 20000522 */
   dsec = ((int) (timestr[17] - '0') * 10 + (int) (timestr[18] - '0')) * 10;
+  startup_data_check(); /* データのサイズ・書き込み可否を先に確かめる */
   if (!set_server(get_server_port())){
 	puts(" Server Set Error. ");
 	exit(1);
@@ -719,6 +720,7 @@ int    main(int argc, char **argv)
 		func_analyze(n, buf);
 	  else if (cd[n].st==ST_ATTACK || cd[n].st==ST_CAST || (cd[n].st!=ST_MSGW && cd[n].wt<=0))
 		input_analyze(n, buf);
+	  chr_position_switch_check(n);
 	  continue;
 	} else {
 	  if (!(i = read_line(n, buf, 240)))
@@ -1150,7 +1152,7 @@ int    main(int argc, char **argv)
 	  }
 	  check_write(n, "#rcv-ok\n");
 	  if (!hub_enabled)
-		while (!save_cd(i, 1));
+		save_cd_safe(i, 1);
 	  snprintf(buf, sizeof(buf),"chr-rcv  : (%i:%i) ", n, cd[n].fd);
 	  log_print(buf);
 	  close_connect(n);
@@ -1168,7 +1170,7 @@ int    main(int argc, char **argv)
 		/* クライアント側のソケットは、閉じない(#ch-srv-no 待ち) */
 	  }
 	} else if (cd[n].st == ST_SENDCHR && !std::strcmp(buf, "#rcv-ok")) { /* check enhance 20000719 */
-	  while (!save_cd(n, 0)); /* vs Tphi dup 20010627 */
+	  save_cd_safe(n, 0); /* vs Tphi dup 20010627 */
 	  /* 転送先のサーバより、転送受渡し成功連絡 */
 	  if(std::strcmp(cd[i=cd[n].vf].uid, cd[n].uid)){
 		close_connect(n); /* クライアント落ち。今更… */
@@ -1244,6 +1246,13 @@ int    main(int argc, char **argv)
 		#endif
 		  check_write(n, buf); /* ここまで */
 
+	  /* 到着バッチの残り (サイズ・スタイル等の指定行) を先に適用して
+	   * から最初の地図を描く。ログイン時は #open が地図を出さず、
+	   * 続く #ex-map の処理が適用後の大きさで描くので、到着時も
+	   * 順序をそろえる (2026-11-26)。指定行を持たない旧クライアント
+	   * では何も読み出されず、従来どおり既定サイズで描く。 */
+	  while (peek_protocol(n, buf, 240)) /* protocol priority top 20010208 */
+		func_analyze(n, buf);
 	  print_map(n, 0);
 	  dmcheck_write(n, DMM_TRANS_COMP);
 	  if (autoeqf) {
@@ -1609,8 +1618,8 @@ void   close_connect(int n)
 		free(cd[n].auth);
 	  }
 	  cd[n].auth = nullptr;
-	  while (!save_cd(n, 1));
-	  while (!save_sav(n)); /* for saved flags 20010622 */
+	  save_cd_safe(n, 1);
+	  save_sav_safe(n); /* for saved flags 20010622 */
 	  qstr_save(n); /* PHIDM NEO extension: phi.qst string store */
 	  pet_save(n);  /* PHIDM NEO extension: phi.pet pet store */
 	  skill_clear(n); /* for skills 20020307 */
@@ -1812,11 +1821,16 @@ void   set_view(int n)
   for (i = 0; i < MAX_CHRS_INONE; i++)
 	cd[n].view[y + 1][x + 2].chr[i] = map[yy][xx].chr[i];
 
-	/* 2x2 の大きな敵は基準マスのセルだけに残す (他の体のマスからは
-	   消す)。地図送信で同じ敵が4回出るのを防ぐため。 */
+	/* 2x2 の大きな敵は、'B' 対応を申告したクライアントには
+	   基準マスのセルだけに残す (他の体のマスからは消す)。
+	   未申告のクライアント (Philly 等) には体の4マスそれぞれに
+	   敵がいるように送り、占有範囲を見た目と一致させる。
+	   NPC 等の内部利用 (n >= MAX_NTTYS) は従来どおり基準マス
+	   だけに残し、対象の重複を防ぐ。 */
 	for (i = 0; i < MAX_CHRS_INONE; i++) {
 	  int cj = cd[n].view[y + 1][x + 2].chr[i] - 1;
-	  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy))
+	  if (cj >= 0 && chr_big(cj) && (cd[cj].x != xx || cd[cj].y != yy) &&
+	    (n >= MAX_NTTYS || (cd[n].modef & MD_BIG)))
 	    cd[n].view[y + 1][x + 2].chr[i] = 0;
 	}
 
@@ -2159,7 +2173,7 @@ void   print_map(int n, int f)
 	  kRdc[(4 + cd[j].d - cd[n].d) & 3] , cd[j].name ,
 	  (!(cd[j].st) && CN_GASIFY(j) >= 60 ? ST_GASIFY : cd[j].st),
 	  CHRGRA(j),
-	   chr_marker(j),
+	   chr_marker(n, j),
 	  /* for change character graphic added by Qajin 19991224 */
 	  (j < MAX_NTTYS ? ((cd[j].cg !=nullptr || cd[j].ocg != nullptr) ? 0x40: 0) : cd[j].type));
 
@@ -4079,7 +4093,7 @@ int    command_analyze(int n, char *com)
   char   buf2[20];
   std::array<char, 32> bufa;
   std::array<char, 256> bufb; /* Add for メールシステム by NEO 2008/05/02 */
-  std::array<char, 16> crgr; /* Add for キャラグラ設定 by NEO */
+  std::array<char, 256> crgr; /* Add for キャラグラ設定 by NEO (長さチェック (17文字未満) を効かせるため受信側で切り捨てない大きさにする) */
   int    x, y;
   int    i, j, k, l;
   int    tlv;
@@ -4197,7 +4211,7 @@ int    command_analyze(int n, char *com)
   } else if(!std::strncmp(com, "setcg ", 6)) { /* setcg追加 by NEO 20050316 */
     SKIP_TO_SPACE(com);
     SKIP_SPACE(com);
-    sscanf(com, "%s", crgr.data());
+    sscanf(com, "%255s", crgr.data());
 	if (TOTAL_LEVEL > 1999) {  /* キャラグラ設定条件を変更 cd[n].exp→TOTAL_LEVEL 2008/04/05 */
 		if (twobyte_check(crgr.data()) ==0 || std::strcmp(crgr.data(),"__") == 0 || std::strstr(crgr.data(),"\\") != nullptr || std::strstr(crgr.data(),":") != nullptr || std::strstr(crgr.data(),"%") != nullptr) {
        dmprintf(n, 0, buf, sizeof(buf),DMM_CG_ERR_NOUSE);
@@ -4214,7 +4228,7 @@ int    command_analyze(int n, char *com)
 	} else if(!std::strncmp(com, "sendmail ", 9)) { /* メール書き込みコマンド */
 	SKIP_TO_SPACE(com);
 	SKIP_SPACE(com);
-	sscanf(com, "%s", buf);
+	sscanf(com, "%255s", buf);
 
 	j = std::strlen(buf);
 	
