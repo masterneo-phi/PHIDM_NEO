@@ -1,0 +1,157 @@
+PHIDM NEO v2.6.0 (Universal統合・通常 / Kuzu / Guran 3変種統合版)
+================================================================
+
+■ このパッケージについて
+
+ユニバーサル化試作 unidm (第11段階まで) を mainline へ統合した
+v2.6.0 の一式です。世界サイズ・
+Skill/NoSkill・日本語/英語・makeopts 項目・NPC/オブジェクト数に
+加えて、通常DM・Kuzu・Guran の3変種の違い (技表と数値) も、
+ビルドし直さずに世界フォルダの phi.variant で定義できます。Gateway と
+World Mediation は特殊DMのため対象外です (別パッケージのまま)。
+バージョン表記 (%ver) は v2.6.0 で、変種に応じて
+/*color=blue*/'KUZU ppoi'/*.*/ や
+/*color=green*/'Rogue&Gifu 技強化版'/*.*/ が付き、実行時の設定に
+応じて末尾に (No Skill) / (English) が付きます。
+
+■ 変種の定義 (phi.variant)
+
+通常DM・Kuzu・Guran の違い (改造名、技コマンド表・技名表、
+数値パラメーター) は、phi.opt とは別のファイル phi.variant で
+定義します。プリセットが3種同梱されています。
+
+  phi.variant.normal  通常DM (既定値そのまま、改造名なし)
+  phi.variant.kuzu    Kuzu (KUZU ppoi)。Blade/Axe の技無効、
+                      武器劣化率変更 (ATP が速く、ER が遅く劣化)、
+                      属性名 DemonSaga / DragonSaga /
+                      ElementSaga / GodSaga
+  phi.variant.guran   Guran (Rogue&Gifu 技強化版)。技表の差し替え、
+                      技効果量の増加、ダメージ式・クリティカル式の
+                      変更、DFP/MRP 相互半減
+
+使うプリセットを世界フォルダへ phi.variant という名前でコピー
+してください。phi.variant が無ければ通常DMの既定で起動します。
+中身はテキストで、改造名や数値、技表を書き換えて独自の変種も
+作れます。文字コードは他の世界データと同じ CP932 です。
+書かれていない項目は通常DMの既定値になり、不正な
+行・値は警告ログを出して既定値で続行します。書式の詳細は
+プリセットファイル内のコメントと docs/unidm/STAGE8_VARIANT.md を
+読んでください。
+
+■ phi.opt の主なキー
+
+  noskill=1        NoSkill 動作 (無指定は Skill)
+  lang=en          英語メッセージ (無指定は日本語)
+  splitlog=1       月別ログ phi_logs/YYYYMM.log
+                   (フォルダが無ければ起動時に作成)
+  domain_display=1 接続ログにクライアントのドメイン名を表示
+  oldweapon=1      旧武器性能 (変種の変更とは別の旧仕様)
+  enemies=N        NPC スロット数 (16〜32704、無指定 1024)
+  objects=N        オブジェクト数 (16〜65535、無指定 2048)
+  c_backup=N       キャラバックアップ保持数 (1〜1024)
+  gflags=N         汎用フラグ数 (16〜65535、無指定 256)
+  gvars=N          汎用変数数 (x 変数、16〜65535、無指定 256)
+  pvars=N          固有変数数 (y 変数、16〜65535、無指定 16)
+  svars=N          保存変数数 (z 変数、16〜65535、無指定 16)
+  onespace=N       1マスに入れるキャラ数 (1〜65535、無指定 2)
+
+世界サイズは phi.dd から自動判定します (上限 1024×1024)。
+phi.opt が無い場合は従来の出荷既定 (通常DM・Skill・日本語・
+単一ログ、enemies=1024、objects=2048) で動きます。phi.od の
+:O 行数が objects より多い世界 (CUBE 1459件、Murder Club
+1202件など) では objects=2048 のように上げてください。
+足りない場合は起動時に警告が出て、超過分は読み込まれません。
+変数空間 0x1000 (=4096) でビルドされていた世界 (グラン塔など、
+phi.swt が x100 以上の添字や 0x100 以上のフラグ番号を使う世界)
+では gflags=4096 / gvars=4096 を置いてください。y/z が
+2桁16進 (0x00〜0xff) の1バイト空間前提の世界 (グラン塔など、
+phi.swt が za9 等 z10 以上の添字を使う世界) では
+pvars=256 / svars=256 も置いてください。足りないと
+式評価で "swt err : Out of range of array." が出続けます。
+
+■ unidm 側の変更 (要約)
+
+- 第1段階: 世界サイズを phi.dd から自動判定 (上限1024)
+- 第2段階: Skill/NoSkill を phi.opt で切替
+- 第3・4段階: 日本語/英語を phi.opt で切替
+- 第5段階: map/dobj を実サイズ確保 (メモリ削減)
+- 第6段階: splitlog / domain_display / oldweapon / c_backup を
+  phi.opt 化
+- 第7段階: enemies / objects を phi.opt 化し cd/od を実件数確保
+- 第8段階: 通常/Kuzu/Guran の変種定義を phi.variant 化
+- 第9段階: gflags / gvars (汎用フラグ・変数数) を phi.opt 化
+- 第10段階: pvars / svars (y/z 変数数) を phi.opt 化
+- 第11段階: onespace (1マスのキャラ数) を phi.opt 化
+詳細は docs/unidm/ の各段階報告書を参照してください。
+
+■ Guran 技強化の変更点 (従来どおり)
+
+1. 技コマンド表と技名表を全武器種で差し替え
+   - 全 11 武器種に長いコマンドの技と「奥義」を設定。
+   - 技名には色・太字タグ付きの和名を設定。
+   - 斧の技名「死閃」だけ閉じタグ /*.*/ が無いのは原典の
+     データどおりに保持しています。
+2. 技の効果量 (dr): コマンド長 ×25、文字が変わるたびに +15。
+3. 基本ダメージと技評価の式 (NoSkill 動作時):
+   dmg × (100 + special × (牙3 / 拳5 / 他2)) / 150
+   (Skill 動作時の式は従来どおり。納品済み v2.5.3 guran 版と
+   同じ適用範囲です。)
+4. クリティカル式: 防御側分岐 (5 + special/20)、ブレード分岐
+   (20 + special/2)。Skill/NoSkill 両動作に適用。PHIDM NEO の
+   武闘家クリティカルボーナス (jb_crit) はそのまま併用。
+5. 物理防御と魔法防御の相互半減 (phi_calc.cpp)。事前計算は
+   装備値＋テクニック補整のみで、PHIDM NEO の職業ボーナス
+   (獣人・魔族) は含めていません。
+6. バナー表示に /*color=green*/'Rogue&Gifu 技強化版'/*.*/
+   (英語時は 'Rogue&Gifu Technique strengthening version')。
+
+■ ビルドと検証
+
+- ビルドは通常の PHIDM NEO と同じ手順です (g++46 互換)。
+  src/phi_dm.cnf は unidm のもの (上限 1024×1024、
+  MAX_ENEMIES 1024、MAX_OBJECTS 2048) です。サイズ・Skill・
+  言語等はビルド時ではなく phi.opt で決まります。
+- 同梱の bin/phi_dm は Linux での検証ビルドです。サンプル世界
+  (world/ 等) の phi_dm と phi_dm.cnf は従来のままです。
+- dm_msg_rt.h は dm_msg_jp.h / dm_msg_en.h から
+  gen_dm_msg_rt.py で生成した結合ヘッダです。メッセージを
+  編集したら再生成してください。
+
+■ 由来 (従来の記録)
+
+tofup_rel5g_guran_waza_ver (Tofup Server Edition v6.5g を
+ベースに Rogue 氏と Gifu 氏が 2003 年に施した技強化改造) の
+変更点を PHIDM NEO へ移植した改造版です。v2.5.3 ベース版
+(PHIDM_NEO_v253_guran.zip) と技強化の中身は同じで、ベースが
+unidm に変わったものが本パッケージです。
+
+■ 2026-12-14 更新 (v2.5.4 Universal)
+
+Philly対応 (2x2の大きな敵を未申告クライアントには体の4マスに
+'*' で表示。#ex-switch big=1 を申告したクライアントには従来どおり
+'B' 印) と、2x2敵が体の東・南側の相手にも近接攻撃できる修正を
+適用しました。あわせて swt err の範囲外エラーに添字と上限を
+併記します (index/size)。バージョン表記は v2.5.4 Universal です。
+
+■ 2026-12-15 更新 (v2.6.0)
+
+Universal 版 (unidm) を mainline へ統合しました。通常DM・Kuzu・
+Guran は引き続き phi.variant で切り替えます。Gateway と
+World Mediation は特殊DMのため対象外です (別パッケージのまま)。
+
+新機能1: 境界通行
+  phi.dd / phi.ddx の末尾に ':E x y D K [n]' 行を書くと、マスと
+  マスの境界に崖・柵・バリアー・一方通行などの通行制限を
+  置けます。両側のマスは通れるまま、行き来だけを止められます
+  (九十九折の道など)。書式と種類の詳細は man/phidd.man を
+  読んでください。申告クライアント (#ex-switch edge=1) には
+  境界行を送り、未申告クライアント (Philly 等) には崖の縁・
+  柵のオブジェを合成して見せます。
+
+新機能2: 幻影ビュー (動作72 / :A チェーン v ペイロード)
+  プレイヤーの実座標を動かさず、地図送信の視点だけを差し替えて
+  別の場所の地形と仮想アクターを見せるイベント演出です。
+  通常の地図プロトコルのまま送るので Philly 等でも表示されます。
+  書式は man/phiswt.man の動作72を読んでください。
+  申告クライアント (#ex-switch scene=1) へは #fx scene on/off を
+  通知します (NeoPHI のオートマッピング記録抑止等に使います)。

@@ -1267,7 +1267,7 @@ int auto_action(int n)
     }
     }
     /* change for variable multi characters in one space 20000721 */
-    for (j = 0; j < MAX_CHRS_INONE; j++) {
+    for (j = 0; j < opt_onespace; j++) {
       i = map[y][x].chr[j] - 1;
       if (i >= 0 && i != n)
         break;
@@ -1532,7 +1532,7 @@ int    run_walk(int n, int mc)
      && try_to_runstep(n, j, vx, vy, mc, damaged))
     return 1;
   for (sa=0; sa<25; sa++)
-    for (i=0;i<MAX_CHRS_INONE;i++){
+    for (i=0;i<opt_onespace;i++){
       if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
   continue;
       if (enemy_check(n,j) && try_to_runstep(n, j, vx, vy, mc, damaged))
@@ -1547,10 +1547,10 @@ int    move_check(int n, int x, int y)
 {
   int    i, j, k;
 
-  if (TCN_NOMOVE(n) || x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+  if (TCN_NOMOVE(n) || x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
     return (0);
   k=0;
-  for (j = 0; j < MAX_CHRS_INONE; j++) {
+  for (j = 0; j < opt_onespace; j++) {
     i = map[y][x].chr[j] - 1;
     if (i >= 0 && i != n) {
       if (sg_check(i))
@@ -1560,8 +1560,24 @@ int    move_check(int n, int x, int y)
   }
   if (k > 0)
     if (sg_check(n)
-  || k >= MAX_CHRS_INONE)
+  || k >= opt_onespace)
       return (0);
+  /* 境界通行: 現在位置から隣接セルへの境界を見る。AI が
+   * 渡れない境界へ向かい続けないための事前判定で、最終判定は
+   * move_chr 側でも行う。2x2 敵は占有 4 マス全ての遷移を見る。 */
+  if (std::abs(x - cd[n].x) + std::abs(y - cd[n].y) == 1) {
+    if (chr_big(n)) {
+      int bi;
+
+      for (bi = 0; bi < 4; bi++)
+        if (edge_blocked_kind(n, cd[n].x + BIG_OFF[bi][0],
+                              cd[n].y + BIG_OFF[bi][1],
+                              x + BIG_OFF[bi][0], y + BIG_OFF[bi][1]))
+          return (0);
+    } else if (edge_blocked_kind(n, cd[n].x, cd[n].y, x, y)) {
+      return (0);
+    }
+  }
   if (TCN_PASSWALL(n))
     return (1);
   switch (cd[n].type) {
@@ -1593,6 +1609,8 @@ int enemy_check(int n, int m)
 
   if (n == m)
     return (0);
+  if (scene_active(m))
+    return (0); /* 幻影ビュー中は敵の対象にならない */
   if (CN_GASIFY(m) >= 60)
     return (0);
   if(m==cd[n].angry) return(1);
@@ -1689,9 +1707,9 @@ static int big_perimeter_enemy(int n)
   for (p = 0; p < 8; p++) {
     tx = cd[n].x + kBigPerim[p][0];
     ty = cd[n].y + kBigPerim[p][1];
-    if (tx < 0 || tx >= MAX_X || ty < 0 || ty >= MAX_Y)
+    if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
       continue;
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       j = map[ty][tx].chr[i] - 1;
       if (j < 0 || j == n)
         continue;
@@ -1719,9 +1737,9 @@ static int big_adjacent_attack(int n)
   for (p = 0; p < 8; p++) {
     tx = cd[n].x + kBigPerim[p][0];
     ty = cd[n].y + kBigPerim[p][1];
-    if (tx < 0 || tx >= MAX_X || ty < 0 || ty >= MAX_Y)
+    if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
       continue;
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       j = map[ty][tx].chr[i] - 1;
       if (j < 0 || j == n)
         continue;
@@ -1861,7 +1879,7 @@ int line_search(int n)
 
   for (y = cd[n].y - 1; y <= cd[n].y + 1; y++)
     for (x = cd[n].x - 1; x <= cd[n].x + 1; x++) {
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[y][x].chr[i] - 1) < 0)
     continue;
   if (!enemy_check(n, j))
@@ -1883,9 +1901,9 @@ int line_search(int n)
   for (f = 0; f < 8; f++) {
     x += px[cd[n].d];
     y += py[cd[n].d];
-    if(1<= x && x<=MAX_X-2 && 1<=y && y<=MAX_Y-2){
+    if(1<= x && x<=world_w-2 && 1<=y && y<=world_h-2){
       for (k = 0; k<=2; k++)
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = map[y+yd[k]][x+xd[k]].chr[i] - 1) < 0)
       continue;
     if (!enemy_check(n, j))
@@ -2083,7 +2101,7 @@ int    direction_check(int x, int y, int d, int xx, int yy)
   if(map[y+yd][x+xd].tip & T_ANTIMAGIC)
     return f;
   for (x += xd, y += yd, i = 1;
-       i < 8 && 1<=x && x<=MAX_X-2 && 1<=y && y<=MAX_Y-2;
+       i < 8 && 1<=x && x<=world_w-2 && 1<=y && y<=world_h-2;
        x += xd, y += yd, i++){
     if (x == xx && y == yy)
       f |= ED_LINE;
@@ -2095,10 +2113,10 @@ int    direction_check(int x, int y, int d, int xx, int yy)
   /* change for variable multi characters in one space 20000721 */
     if ((map[y+yd][x+xd].tip & T_ANTIMAGIC))
       break;
-    for (j = 0; j < MAX_CHRS_INONE; j++)
+    for (j = 0; j < opt_onespace; j++)
       if (map[y][x].chr[j] != 0)
         break;
-    if (j < MAX_CHRS_INONE)
+    if (j < opt_onespace)
       break;
   }
   /* add for NPC use quake */
@@ -2405,7 +2423,7 @@ int    view_location(int n, int j, int *vx, int *vy)
   int xx, yy;
 
   /* trace = -1 のまま呼ばれる経路があるため、ここで範囲を確かめる (c-bugs 4-46) */
-  if (j < 0 || j >= MAX_NTTYS + MAX_ENEMIES) return 0;
+  if (j < 0 || j >= MAX_NTTYS + opt_enemies) return 0;
 
   /* view 位置への変換 */
   xx= -py[cd[n].d] * (cd[j].x-cd[n].x) + px[cd[n].d] * (cd[j].y-cd[n].y);
@@ -2544,7 +2562,7 @@ int   attack_enemy(int n, int mc)
        || PER_DICE < cd[n].lv[LV_WIZARD]*20/(cd[n].lv[LV_FIGHTER]+1))
       /* 魔法攻撃を選択 */
       for(sa=0; sa<25; sa++)
-  for(i=0; i<MAX_CHRS_INONE; i++) {
+  for(i=0; i<opt_onespace; i++) {
     if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
       continue;
     if (enemy_check(n, j)){
@@ -2581,7 +2599,7 @@ int   attack_enemy(int n, int mc)
         return 1; /* think として TH_ATTACK か TH_WIN が入る */
     } else
     for(sa=0; sa<=3; sa++)
-      for(i=0; i<MAX_CHRS_INONE; i++)
+      for(i=0; i<opt_onespace; i++)
   if ((j = cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) >=0 && attack_check(n, j)==2)
     return 1; /* think として TH_ATTACK か TH_WIN が入る */
 
@@ -2749,7 +2767,7 @@ int    temptation_to_attack(int n)
   if (chr_big(n) && big_perimeter_enemy(n))
     return 100;
   for (sa=0; sa<25; sa++)
-    for (i=0;i<MAX_CHRS_INONE;i++){
+    for (i=0;i<opt_onespace;i++){
       if ((j =cd[n].view[vy=kSy[sa]+1][vx=kSx[sa]+2].chr[i] - 1) < 0)
   continue;
       if (enemy_check(n,j)){

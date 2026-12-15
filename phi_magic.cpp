@@ -9,6 +9,7 @@
 #include  <ctime>
 #include  <climits>
 #include  <array>
+#include  <vector>
 
 #include  "phi_dm.h"
 #include  "phi_attack.h"
@@ -28,7 +29,16 @@
 char   debug_buf[256];
 #endif
 
-#include "phi_name.h"
+#include "phi_name.h"
+
+/* 属性名の参照。Saga 系 (20..23) は phi.variant の ae_saga1..4
+   定義を使う (既定は "Saga")。 */
+static const char *ae_name_of(int ae)
+{
+  if (ae >= 20 && ae <= 23)
+    return (variant_params.ae_saga[ae - 20]);
+  return (ae_name[ae]);
+}
 
 extern int px[];
 extern int py[];
@@ -168,9 +178,9 @@ void spell_analyze(int n, char *spell)
   /* buf は CPYSTR/CATSTR (sizeof(d) を使うマクロ) で使うため C 配列のまま */
   char   buf[256];
   int    er;
-  int    cbuf[MAX_ENEMIES];
-  int    ebuf[MAX_ENEMIES];
-  int    ebuf2[MAX_ENEMIES];
+  std::vector<int> cbuf(opt_enemies);
+  std::vector<int> ebuf(opt_enemies);
+  std::vector<int> ebuf2(opt_enemies);
   int    mdp;
   int    x, y;
   int    i, j, k, l, m, o;
@@ -225,20 +235,16 @@ void spell_analyze(int n, char *spell)
       }
     /* add for common magic skill 20020522 */
     skillup(n,SKL_MAGIC_SP,SKL_MGSP_RETURN,99,50,1);
-#ifndef NO_SKILL
+if (!opt_noskill) {
     if ((j=cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_RETURN])/100==0 && cd[n].exp < 99999999 && PER_DICE > j) {
   dmcheck_write(n, DMM_RETURN_MISS);
   return;
     }
-#endif
+}
     clear_chr(n);
     cd[n].x = cd[n].ix;
     cd[n].y = cd[n].iy;
-#ifdef NO_SKILL
-    while (PER_DICE < 50 && cd[n].exp < 99999999)
-#else
-    while (PER_DICE < 95 - 45 * std::log10(j/100+1.0) && cd[n].exp < 99999999)
-#endif
+    while (opt_noskill ? (PER_DICE < 50 && cd[n].exp < 99999999) : (PER_DICE < 95 - 45 * std::log10(j/100+1.0) && cd[n].exp < 99999999))
     {
       i = frand(8);
       delete_item(&(cd[n].id[i]));
@@ -284,35 +290,32 @@ void spell_analyze(int n, char *spell)
       }
     /* add for common magic skill 20020522 */
     skillup(n,SKL_MAGIC_SP,SKL_MGSP_EAGLE,99,50,1);
-#ifndef NO_SKILL
+if (!opt_noskill) {
     if ((j=cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_EAGLE])/100==0 && cd[n].exp < 99999999 && PER_DICE > j) {
   dmcheck_write(n, DMM_EAGLEEYE_MISS);
   return;
     }
-#endif
+}
     dmcheck_write(n, DMM_EAGLEEYE);
       if (cd[n].modef & MD_FEAGLE) {
         eagleeye_m57(n);
         return;
       }
       i = fld[map[cd[n].y][cd[n].x].area].floor;
-#ifndef NO_SKILL
+if (!opt_noskill) {
       if(cd[n].exp == 99999999)
         j = 9999;
-#endif
+}
     for (y = -5; y <= 5; y++) {
       CPYSTR(buf, " [                      ] \n");
       for (x = -5; x <= 5; x++) {
-#ifndef NO_SKILL
   /* add for common magic skill 20020522 */
-  if (fisqrt((x * x + y * y) * 100) > j / 10 + 40) {
+  if (!opt_noskill && fisqrt((x * x + y * y) * 100) > j / 10 + 40) {
     buf[2 + (x + 5) * 2] = '?';
     buf[3 + (x + 5) * 2] = '?';
     continue;
-  } else
-#endif
-  if (cd[n].x + x < 0 || cd[n].x + x >= MAX_X
-      || cd[n].y + y < 0 || cd[n].y + y >= MAX_Y) {
+  } else if (cd[n].x + x < 0 || cd[n].x + x >= world_w
+      || cd[n].y + y < 0 || cd[n].y + y >= world_h) {
     buf[2 + (x + 5) * 2] = '?';
     buf[3 + (x + 5) * 2] = '?';
     continue;
@@ -480,7 +483,7 @@ void spell_analyze(int n, char *spell)
     check_write(n, "#s-edit\n");
     return;
   } else if (!std::strcmp(spell, "Identify")) {
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       dmprintf(n, j, buf, sizeof(buf),DMM_IDENTIFY);
@@ -560,7 +563,7 @@ void spell_analyze(int n, char *spell)
     *spell = ftoupper(*spell);
     i = (int) std::strlen(spell);
     k = l = m = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
       if (ed_o[j].apc == 3) {
   if ((!std::strncmp(spell, ed_o[j].name, i) &&
        (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) &&
@@ -594,14 +597,14 @@ void spell_analyze(int n, char *spell)
       k = 9;
     skillup(n,SKL_MAGIC_SP,SKL_MGSP_APPEAR,(l < 1000 ? 10 : l/100),50,k);
     if (l > 0) {    /* バースト */
-#ifdef NO_SKILL
+if (opt_noskill) {
       k = fisqrt((7 * cd[n].lv[LV_WIZARD] + 7 * cd[n].lv[LV_CREATER]
       + cd[n].lv[LV_FIGHTER] + cd[n].lv[LV_MERCHANT])
      * 2500 / (16 * l));
-#else
+} else {
       /* change for sammon skill 20020522 */
       k = fisqrt(cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_APPEAR] * 2500 / l);
-#endif
+}
       if (n >= MAX_NTTYS)
   k = 100;
       if ((cd[n].exp != 99999999) && (PER_DICE > k)) {
@@ -634,7 +637,7 @@ void spell_analyze(int n, char *spell)
       if (m < 1)
   m = 1;
     }
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* 発生位置 */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* 発生位置 */
       if (cbuf[j]) {
   ed_o[j].ix = cd[n].x;
   ed_o[j].iy = cd[n].y;
@@ -642,7 +645,7 @@ void spell_analyze(int n, char *spell)
     }
     o = k = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
   if (cd[j].type == CT_NOEXIST) {
     ebuf[k++] = j;  /* 存在しない */
   } else {
@@ -669,7 +672,7 @@ void spell_analyze(int n, char *spell)
       m = k;
     for (i = 0; i < m; i++) {
       j = ebuf[i];
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
   if (cd[j].type != CT_NOEXIST) { /* 消滅 */
     for (i = 0; i < MAX_ITEMS; i++) {
       delete_item(&(cd[j].id[i]));
@@ -692,7 +695,7 @@ void spell_analyze(int n, char *spell)
 	*spell = ftoupper(*spell);
     i = std::strlen(spell);
     k = l = 0;
-    for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+    for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
       if (ed_o[j].apc == 3) {
   if (((ed_o[j].apcode == 0) && (i != 0) &&
        (!std::strncmp(spell, ed_o[j].name, i) &&
@@ -727,13 +730,13 @@ void spell_analyze(int n, char *spell)
       k = 9;
     skillup(n,SKL_MAGIC_SP,SKL_MGSP_DISAPR,(l < 1000 ? 10 : l/100),50,k);
     if (l > 0) {
-#ifdef NO_SKILL
+if (opt_noskill) {
       k = (7 * cd[n].lv[LV_WIZARD] + 7 * cd[n].lv[LV_CREATER]
      + cd[n].lv[LV_FIGHTER] + cd[n].lv[LV_MERCHANT])
   * 2500 / (16 * l);
-#else
+} else {
       k = cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_DISAPR] * 2500 / l;
-#endif
+}
       if ((cd[n].exp != 99999999) && (PER_DICE > fisqrt(k))) {
   i = mdp * mdp / 2;
   if(is_see_burst){
@@ -763,7 +766,7 @@ void spell_analyze(int n, char *spell)
     }
     i = 0;
     for (j = MAX_NTTYS; j < enmax; j++) {
-      if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && (cbuf[cd[j].et] != 0)) {
+      if ((cd[j].et >= 0) && cd[j].et < opt_enemies && (cbuf[cd[j].et] != 0)) {
         /* add for controlable sammon 20000614 */
         if((i = cd[j].vf2) >= 0 && i != n && l) {
           k = (7 * cd[n].lv[LV_WIZARD] + 7 * cd[n].lv[LV_CREATER]
@@ -861,7 +864,7 @@ void spell_analyze(int n, char *spell)
 		{
 		  int nx, ny;
 		  if (sscanf(spell,"%i %i",&nx,&ny) == 2
-		      && nx >= 0 && nx < MAX_X && ny >= 0 && ny < MAX_Y) {
+		      && nx >= 0 && nx < world_w && ny >= 0 && ny < world_h) {
 		    cd[i].x = nx;
 		    cd[i].y = ny;
 		  }
@@ -967,7 +970,7 @@ void spell_analyze(int n, char *spell)
 /* end */
     } else if (!std::strcmp(spell, "Flag") && (i=have_authority(n,MS_QUEST,0,0))) {
       check_write(n, "#more\n");
-      for (i = 0; i < GFLAG_MAX; i++) {
+      for (i = 0; i < opt_gflags; i++) {
   if (generic_flag[i] == FLAG_ON) {
     snprintf(buf, sizeof(buf), "%x\n", i);
     check_write(n, buf);
@@ -978,7 +981,7 @@ void spell_analyze(int n, char *spell)
     } else if (!std::strcmp(spell, "Variable") && (i=have_authority(n,MS_QUEST,0,0))) {
     /* add for variables 20010803 */
       check_write(n, "#more\n");
-      for (i = 0; i < GVAR_MAX; i++) {
+      for (i = 0; i < opt_gvars; i++) {
   if (generic_variable[i]) {
     snprintf(buf, sizeof(buf), "x%.2x=%4i\n",i, generic_variable[i]);
     check_write(n, buf);
@@ -1039,7 +1042,7 @@ void spell_analyze(int n, char *spell)
     fprintf(fp, "  ATP   : %3i \n", (cd[i].weq != nullptr ? cd[i].weq->ATP : 0));
     fprintf(fp, "  ATT Fn: %s \n", fn_name[cd[i].afn]);
     if(cd[i].weq != nullptr && ((cd[i].weq->type & IT_MASK) == IT_WEAPON))
-      fprintf(fp, "  Effect: %s \n", ae_name[cd[i].weq->AE]);
+      fprintf(fp, "  Effect: %s \n", ae_name_of(cd[i].weq->AE));
     fprintf(fp, "  DFP   : %3i \n", (cd[i].aeq != nullptr ? cd[i].aeq->DFP : 0));
     fprintf(fp, "  MRP   : %3i \n", (cd[i].aeq != nullptr ? cd[i].aeq->MRP : 0));
     /* IT_ARMOR でないものは、鎧として着ることができない */
@@ -1170,13 +1173,13 @@ void spell_analyze(int n, char *spell)
 
     /* add for personal variables 20010803 */
     fprintf(fp,"Variables:\n");
-    for(k=0; k<PVAR_MAX; k++) {
+    for(k=0; k<opt_pvars; k++) {
       fprintf(fp,"  y%x=%4i",k,cd[i].pvar[k]);
       if (k % 4 == 3)
         fprintf(fp,"\n");
 	}
     fprintf(fp, "\n");
-    for(k=0; k<SVAR_MAX; k++) {
+    for(k=0; k<opt_svars; k++) {
       fprintf(fp,"  z%x=%4i",k,cd[i].svar[k]);
       if (k % 4 == 3)
         fprintf(fp,"\n");
@@ -1199,7 +1202,7 @@ void spell_analyze(int n, char *spell)
     } else if (!std::strncmp(spell, "Resource", 8) && (i=have_authority(n,MS_RESOURCE,X_FORE(n),Y_FORE(n)))) {  /* リソース魔法 */
       x = cd[n].x + px[cd[n].d];
       y = cd[n].y + py[cd[n].d];
-      if(y <= 0 || y >= MAX_Y - 1 || x <= 0 || x >= MAX_X - 1){
+      if(y <= 0 || y >= world_h - 1 || x <= 0 || x >= world_w - 1){
   dmcheck_write(n, DMM_RESOURCE_FAIL);
   return;
       }
@@ -2028,13 +2031,9 @@ void create_item(int n, int in1)
     in2 = i;
   }
   i=1;
-#ifdef NO_SKILL
-  if (PER_DICE > (cd[n].lv[LV_CREATER] + 600) / 20)
-#else
   if (PER_DICE > (cd[n].lv[LV_CREATER] + 600) / 20 ||
-      PER_DICE > 20+39*std::log10(skill_crt_check(n,&(cd[n].id[in1])) * 2 +
-                             skill_crt_check(n,&(cd[n].id[in2]))/300+1.0) )
-#endif
+      (!opt_noskill && PER_DICE > 20+39*std::log10(skill_crt_check(n,&(cd[n].id[in1])) * 2 +
+                             skill_crt_check(n,&(cd[n].id[in2]))/300+1.0) ))
   {
     i=0;
   }
@@ -2345,13 +2344,13 @@ void create_item(int n, int in1)
           : AE_NONE);
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_FOOD:
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_RESOURCE:
@@ -2435,7 +2434,7 @@ void create_item(int n, int in1)
   in2 = i;
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_JEWEL:
@@ -2730,7 +2729,7 @@ void create_item(int n, int in1)
           : AE_NONE);
   snprintf(name, sizeof(name), "%s %s", (cd[n].id[in1].AE == AE_NONE
            ? mt_name[(cd[n].id[in1].type & MT_MASK) / MT_PLACE]
-        : ae_name[cd[n].id[in1].AE])
+        : ae_name_of(cd[n].id[in1].AE))
     ,wt_name[(cd[n].id[in1].type & WT_MASK) / WT_PLACE]);
   break;
       case IT_FOOD:
@@ -2908,7 +2907,7 @@ int detect_fn(int n,int fn,int vsfn,char *fmt)
 {
    std::array<char, 256> buf;
 
-#ifdef NO_SKILL
+if (opt_noskill) {
     if (cd[n].exp == 99999999 || fn <= FN_NORMAL ||
         ( ((vsfn == -2) || (PER_DICE < cd[n].lv[LV_MERCHANT] / 1000)) &&
           ((vsfn == -1) || (PER_DICE < cd[n].lv[LV_WIZARD] / 1000))))
@@ -2933,7 +2932,7 @@ int detect_fn(int n,int fn,int vsfn,char *fmt)
         }
       }
     }
-#else
+} else {
     if (cd[n].exp != 99999999 && fn >= 0) {
       if (fn <= FN_NORMAL) {
         /* Normal */
@@ -2966,7 +2965,7 @@ int detect_fn(int n,int fn,int vsfn,char *fmt)
         }
       }
    }
-#endif
+}
 
    snprintf(buf.data(), buf.size(), fmt, (fn >= 0 ? fn_name[fn] : "????" ));
 
@@ -3002,19 +3001,17 @@ void detect_item(int n, int in)
   if (PER_DICE > (cd[n].lv[LV_MERCHANT] + 600) / 20)
     dmcheck_write(n, DMM_DETECT_NO);
   else {
-#ifndef NO_SKILL
-    ok = (PER_DICE < 10 + 45 * std::log10(cd[n].skill[SKL_DETECT_IT][id->type & IT_MASK]/100+1.0));
-#endif
+    ok = (opt_noskill || (PER_DICE < 10 + 45 * std::log10(cd[n].skill[SKL_DETECT_IT][id->type & IT_MASK]/100+1.0)));
     snprintf(buf, sizeof(buf), "  Name  : %-31s   Wp  : %2i \n", id->name, id->wp);
     check_write(n, buf);
-#ifdef NO_SKILL
+if (opt_noskill) {
     snprintf(buf, sizeof(buf), "  Type  : %-15s \n", it_name[cd[n].id[in].type & IT_MASK]);
     check_write(n, buf);
     snprintf(buf, sizeof(buf), "        : %-15s \n", mt_name[(cd[n].id[in].type & MT_MASK) / 0x100]);
     check_write(n, buf);
     snprintf(buf, sizeof(buf), "        : %-15s \n", wt_name[(cd[n].id[in].type & WT_MASK) / 0x10]);
     check_write(n, buf);
-#else
+} else {
     snprintf(buf, sizeof(buf), "  Type  : %-15s \n", (ok ? it_name[id->type & IT_MASK] : "????"));
     check_write(n, buf);
     snprintf(buf, sizeof(buf), "        : %-15s \n", 
@@ -3025,25 +3022,23 @@ void detect_item(int n, int in)
       (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_WT][(id->type & WT_MASK)/WT_PLACE]/100+1.0) ?
        wt_name[(id->type & WT_MASK) / WT_PLACE] : "????"));
     check_write(n, buf);
-#endif
+}
     /* change for master detect 20000607 for skill 20020527 */
     dtfn = detect_fn(n, id->fn, -1, "   Fn   : %-15s \n");
-#ifdef NO_SKILL
+if (opt_noskill) {
       snprintf(buf, sizeof(buf), "   ATP  : %2i \n", id->ATP);
-#else
+} else {
     if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0))
       snprintf(buf, sizeof(buf), "   ATP  : %2i \n", id->ATP);
     else
       snprintf(buf, sizeof(buf), "   ATP  : ?? \n");
-#endif
+}
     check_write(n, buf);
     if ((id->type & WD_MASK) == WD_FORE)
       check_write(n, "          not weapon\n");
     else {
       CPYSTR(buf, "          attack to ");
-#ifndef NO_SKILL
-      if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0)) {
-#endif
+      if (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0))) {
         if (!(id->type & WD_FORE))
     CATSTR(buf, "FORE ");
         if (id->type & WD_BACK)
@@ -3053,67 +3048,60 @@ void detect_item(int n, int in)
         if (id->type & WD_RIGHT)
     CATSTR(buf, "RIGHT ");
         CATSTR(buf, "\n");
-#ifndef NO_SKILL
       } else {
     CATSTR(buf, "?? ");
       }
-#endif
       check_write(n, buf);
     }
-#ifndef NO_SKILL
     if (ok)
-#endif
     switch (id->type & IT_MASK) {
     case IT_ARMOR:
-#ifdef NO_SKILL
+if (opt_noskill) {
         snprintf(buf, sizeof(buf), "   DFP  : %2i%%  MRP  : %2i%% \n"
           ,id->DFP, id->MRP);
-#else
+} else {
       if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_ARMOR]/100+1.0))
         snprintf(buf, sizeof(buf), "   DFP  : %2i%%  MRP  : %2i%% \n"
           ,id->DFP, id->MRP);
       else
         CPYSTR(buf, "   DFP  : ??%  MRP  : ??% \n");
-#endif
+}
       check_write(n, buf);
       break;
     case IT_WEAPON:
-#ifdef NO_SKILL
+if (opt_noskill) {
         snprintf(buf, sizeof(buf), "   ER   : %2i%% \n", id->ER);
-#else
+} else {
       if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0))
         snprintf(buf, sizeof(buf), "   ER   : %2i%% \n", id->ER);
       else
         CPYSTR(buf, "   ER   : ??% \n");
-#endif
+}
       check_write(n, buf);
-#ifdef NO_SKILL
-        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name[id->AE]);
-#else
+if (opt_noskill) {
+        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name_of(id->AE));
+} else {
       if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_WEAPON]/100+1.0))
-        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name[id->AE]);
+        snprintf(buf, sizeof(buf), " Effect : %-15s \n", ae_name_of(id->AE));
       else
         CPYSTR(buf, " Effect : ???? \n");
-#endif
+}
       check_write(n, buf);
       break;
     case IT_FOOD:
-#ifndef NO_SKILL
+      if (!opt_noskill)
       i = cd[n].skill[SKL_DETECT_IT][IT_FOOD]/100;
-      if (PER_DICE < 100 - (id->VALUE2 - i)) {
-#endif
+      if (opt_noskill || (PER_DICE < 100 - (id->VALUE2 - i))) {
         snprintf(buf, sizeof(buf), "  Value : %2i \n", id->VALUE);
         check_write(n, buf);
         if (id->VALUE2 > 0) {
     snprintf(buf, sizeof(buf), "Food Lv : %2d \n", id->VALUE2);
     check_write(n, buf);
         }
-#ifndef NO_SKILL
       } else {
         CPYSTR(buf, "  Value : ?? \n");
         check_write(n, buf);
       }
-#endif
       if (id->ENTROP == 0)
   i = 0;
       else
@@ -3128,24 +3116,18 @@ void detect_item(int n, int in)
   check_write(n, "          spoiled food ? \n");
       break;
     case IT_RESOURCE:
-#ifndef NO_SKILL
-      if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_RESOURCE]/100+1.0))
-#endif
+      if (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_RESOURCE]/100+1.0)))
       snprintf(buf, sizeof(buf), " Effect : %-15s \n", rs_effect[id->VALUE]);
       check_write(n, buf);
       break;
     case IT_JEWEL:
-#ifndef NO_SKILL
-      if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_JEWEL]/100+1.0)) {
-#endif
+      if (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_JEWEL]/100+1.0))) {
       i = id->VALUE * 100 + id->VALUE2;
 	  i *= cirate;
 	  i /= 100;
       snprintf(buf, sizeof(buf), "  Value : %10i %s \n", i, cirunit);
-#ifndef NO_SKILL
       } else
         snprintf(buf, sizeof(buf), "  Value : ???? %s \n", cirunit);
-#endif
       check_write(n, buf);
       break;
     case IT_SPELL_JEWEL:
@@ -3154,13 +3136,13 @@ void detect_item(int n, int in)
       snprintf(buf, sizeof(buf), "  Power : %3i \n", mgstrlen(id->name));
       check_write(n, buf);
 
-#ifdef NO_SKILL
+if (opt_noskill) {
       detect_fn(n, id->fn, -1,   "  Fn    : %-31s \n");
-#else
+} else {
       /* detect skill bug fix 20021119 */
       snprintf(buf, sizeof(buf), "  Fn    : %-31s \n", (dtfn >= 0 ? fn_name[dtfn] : "????" ));
       check_write(n, buf);
-#endif
+}
       i = (cd[n].skill[SKL_DETECT_IT][IT_SPELL_JEWEL] +
            cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_CHARGE] +
            cd[n].lv[LV_WIZARD])/3;
@@ -3169,30 +3151,26 @@ void detect_item(int n, int in)
         skillup(n,SKL_MAGIC_SP,SKL_MGSP_ANALYZE,0,30,1);
         skillup(n,SKL_MAGIC_SP,SKL_MGSP_CHARGE,0,30,1);
       } else
-#ifdef NO_SKILL
+if (opt_noskill) {
       snprintf(buf, sizeof(buf), " Effect : %-31s \n", use_effect[id->UE]);
-#else
+} else {
         CPYSTR(buf, " Effect : ???? \n");
-#endif
+}
       check_write(n, buf);
       break;
     case IT_CHARGE:
-#ifndef NO_SKILL
-      i = (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100+1.0));
-      if (!i || PER_DICE >= cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100)
+      i = (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100+1.0)));
+      if (!i || (!opt_noskill && PER_DICE >= cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100))
   CPYSTR(buf, " Charge : ?? \n");
       else
-#endif
       if (id->CHARGE > 0)
   snprintf(buf, sizeof(buf), " Charge : %2i \n", id->CHARGE);
       else
   snprintf(buf, sizeof(buf), " Charge : Infinity \n");
       check_write(n, buf);
-#ifndef NO_SKILL
-      if (!i) {
+      if (!opt_noskill && !i) {
   CPYSTR(buf, " Effect : ???? \n");
       } else
-#endif
       if (id->UE == EF_APPEAR) {
   check_write(n, " Effect : Appear\n");
       } else if (id->UE == EF_DISAPPEAR) {
@@ -3203,11 +3181,9 @@ void detect_item(int n, int in)
   check_write(n, buf);
       break;
     case IT_ACCESSORY:
-#ifndef NO_SKILL
-      if (PER_DICE >= 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_ACCESSORY]/100+1.0))
+      if (!opt_noskill && (PER_DICE >= 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_ACCESSORY]/100+1.0)))
   CPYSTR(buf, " Effect : ???? \n");
       else
-#endif
       if (id->AT > MAX_AT)
   snprintf(buf, sizeof(buf), " Effect : None \n");
       else
@@ -3215,9 +3191,7 @@ void detect_item(int n, int in)
       check_write(n, buf);
       break;
     case IT_FOREIGN:
-#ifndef NO_SKILL
-      if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_FOREIGN]/100+1.0))
-#endif
+      if (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_FOREIGN]/100+1.0)))
       snprintf(buf, sizeof(buf), "  Value : %4i gp \n",
         id->VALUE * 100 + id->VALUE2);
       check_write(n, buf);
@@ -3248,9 +3222,7 @@ void detect_item(int n, int in)
     }
     if (is_need_charge_time){
       if((id->type & IT_MASK) == IT_CHARGE) {
-#ifndef NO_SKILL
-        if (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100+1.0))
-#endif
+        if (opt_noskill || (PER_DICE < 10+45*std::log10(cd[n].skill[SKL_DETECT_IT][IT_CHARGE]/100+1.0)))
         {
   if(id->active_time > time(nullptr))
     check_write(n, " Status : charging \n");
@@ -3292,11 +3264,7 @@ void   detect_magic(int n, int in)
   cd[n].gp -= i;
   tax += i;
 
-#ifdef NO_SKILL
-  if (l * l * 4 > cd[n].lv[LV_WIZARD])
-#else
-  if (l * l * 4 > (cd[n].lv[LV_WIZARD]+cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_ANALYZE])/2)
-#endif
+  if (opt_noskill ? (l * l * 4 > cd[n].lv[LV_WIZARD]) : (l * l * 4 > (cd[n].lv[LV_WIZARD]+cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_ANALYZE])/2))
   {
     dmcheck_write(n, DMM_ANALYZE_NO);
   } else {
@@ -3305,15 +3273,15 @@ void   detect_magic(int n, int in)
     snprintf(buf.data(), buf.size(), "  Power : %3i \n", mgstrlen(m->spell));
     check_write(n, buf.data());
     /* add for new fn 20000327 change for master detect 20000607 */
-#ifdef NO_SKILL
+if (opt_noskill) {
     detect_fn(n, m->fn, -2, "  Fn    : %-31s \n");
     snprintf(buf.data(), buf.size(), " Effect : %-31s \n", use_effect[m->effect]);
-#else
+} else {
     detect_fn(n, m->fn, -1, "  Fn    : %-31s \n");
     snprintf(buf.data(), buf.size(), " Effect : %-31s \n",
         (cd[n].exp != 99999999 &&
          PER_DICE < 100-100/(skill_mg_calc(n,&(cd[n].md[in]))+1) ? use_effect[(int)(m->effect)] : "????"));
-#endif
+}
     check_write(n, buf.data());
   }
 
@@ -3354,9 +3322,9 @@ void   ident_to(int n, int m)
   l = cd[n].lv[LV_FIGHTER] + cd[n].lv[LV_WIZARD]
     - cd[m].lv[LV_FIGHTER] - cd[m].lv[LV_WIZARD];
   skillup(n,SKL_MAGIC_SP,SKL_MGSP_IDENT,(l < 0 ? -l : 0)/200,50,1);
-#ifndef NO_SKILL
+if (!opt_noskill) {
   l = (l + cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_IDENT]) / 2;
-#endif
+}
   if (l < 0)
     l = 0;
 
@@ -3409,7 +3377,7 @@ void   ident_to(int n, int m)
       detect_fn(n, cd[m].afn, cd[n].dfn, " ATT Fn: %s \n");
       if (cd[m].weq != nullptr)
   if ((cd[m].weq->type & IT_MASK) == IT_WEAPON) {
-    snprintf(buf, sizeof(buf), " Effect: %s \n", ae_name[cd[m].weq->AE]);
+    snprintf(buf, sizeof(buf), " Effect: %s \n", ae_name_of(cd[m].weq->AE));
     check_write(n, buf);
   }
     }
@@ -3691,7 +3659,7 @@ void effect_analyze(int n, MagicData *m, int f)
       m->effect <= EF_ILLUSION) {
     pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
     if (!f && cd[n].party)
-      for(i=0;i<MAX_CHRS_INONE && !k;i++) {
+      for(i=0;i<opt_onespace && !k;i++) {
         if ((j = pmap->chr[i] - 1) < 0)
           continue;
         if (cd[n].party != cd[j].party)
@@ -3943,15 +3911,13 @@ void   mg_heal(int n, MagicData * m, int f)
 	d = cd[n].d;
 	x = cd[n].x;
 	y = cd[n].y;
-#ifndef NO_SKILL
+if (!opt_noskill) {
 	s = cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_SPHERE];
-#endif
+}
     for (xx = x-1; xx <= x+1; xx++)
       for (yy = y-1; yy <= y+1; yy++) {
 
-#ifndef NO_SKILL
-	if (std::abs(xx-x)+std::abs(yy-y) <= s/500)
-#endif
+	if (opt_noskill || (std::abs(xx-x)+std::abs(yy-y) <= s/500))
 	{
 
 #if MAX_OBJECTS > 0
@@ -3964,7 +3930,7 @@ void   mg_heal(int n, MagicData * m, int f)
 		}
 #endif
 
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = map[yy][xx].chr[i] - 1) < 0)
       continue;
     if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4029,7 +3995,7 @@ void   mg_heal_friend_all(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4049,13 +4015,13 @@ void   mg_heal_friend_all(int n, MagicData * m)
         }
         mdp = mdp_calc(n, m, 0, 0, nullptr);
 
-#ifdef NO_SKILL
+if (opt_noskill) {
         mdp /= 1 + (std::abs(y-1) + std::abs(x-2))/2;
-#else
+} else {
         s = (cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_SPHERE] +
              cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_HEAL]) / 2.0;
         mdp *= (1.0 - (2.0/3.0 - s*7/150000.0) * (std::abs(y-1)+std::abs(x-2))/5.0);
-#endif
+}
 
         if (cd[j].type >= CT_MAGICAL) {
           dmprintf(n, j, buf.data(), buf.size(),DMM_INVALID_MAGICAL);
@@ -4106,7 +4072,7 @@ void   mg_heal_friend_one(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (cd[n].party != cd[j].party)
@@ -4128,13 +4094,13 @@ void   mg_heal_friend_one(int n, MagicData * m)
 
     mdp = mdp_calc(n, m, 0, 0, nullptr);
 
-#ifdef NO_SKILL
+if (opt_noskill) {
     mdp /= 1 + (std::abs(yy-1) + std::abs(xx-2))/2;
-#else
+} else {
     s = (cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_SPHERE] +
          cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_HEAL]) / 2.0;
     mdp *= (1.0 - (2.0/3.0 - s*7/150000.0) * (std::abs(yy-1)+std::abs(xx-2))/5.0);
-#endif
+}
 
     display_single_magic(k, MHeal);
 
@@ -4179,7 +4145,7 @@ void   mg_antidote_friend_all(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4199,12 +4165,12 @@ void   mg_antidote_friend_all(int n, MagicData * m)
         }
         mdp = mdp_calc(n, m, 1, 0, nullptr);
 
-#ifdef NO_SKILL
+if (opt_noskill) {
         mdp /= 1 + (std::abs(y-1) + std::abs(x-2))/2;
-#else
+} else {
         s = cd[n].skill[SKL_MAGIC_EF1][SKL_MGEF1_ANTIDOTE];
         mdp *= (1.0 - (2.0/3.0 - s*7/150000.0) * (std::abs(y-1)+std::abs(x-2))/5.0);
-#endif
+}
 
         if (cd[j].type >= CT_MAGICAL) {
           dmprintf(n, j, buf.data(), buf.size(),DMM_INVALID_MAGICAL);
@@ -4264,7 +4230,7 @@ void   mg_cure_friend_one(int n, MagicData * m)
   for (x = 0; x <= 4; x++)
     for (y = 0; y <= 4; y++) {
 
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
           continue;
         if (j == n)
@@ -4305,13 +4271,13 @@ void   mg_cure_friend_one(int n, MagicData * m)
 
   mdp = mdp_calc(n, m, 1, 0, nullptr);
 
-#ifdef NO_SKILL
+if (opt_noskill) {
   mdp /= 1 + (std::abs(yy-1) + std::abs(xx-2))/2;
-#else
+} else {
   s = cd[n].skill[SKL_MAGIC_EF1][m->effect == EF_REMOVE ? SKL_MGEF1_REMOVE :
                                                           SKL_MGEF1_AWAKEN];
   mdp *= (1.0 - (2.0/3.0 - s*7/150000.0) * (std::abs(yy-1)+std::abs(xx-2))/5.0);
-#endif
+}
 
   display_single_magic(k, MHeal);
 
@@ -4384,7 +4350,7 @@ void   mg_erase(int n, MagicData * m, int f)
   skillup_magic(n, n, m, f);
   }
   pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60) {
@@ -4430,7 +4396,7 @@ void   mg_encourage(int n, MagicData * m, int f)
   }
   k = 0;
   pmap = &(map[cd[n].y + py[cd[n].d]][cd[n].x + px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60) {
@@ -4448,7 +4414,7 @@ void   mg_encourage(int n, MagicData * m, int f)
   if (!f)
     mp_dmg(n, -mdp, 0);
   mdp *= (10000 + cd[n].lv[LV_WIZARD]) / 5000;
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_GASIFY(j) >= 60)
@@ -4507,7 +4473,7 @@ void   mg_effect(int n, MagicData * m, int f)
     }
   }
   pmap = &(map[cd[n].y+py[cd[n].d]][cd[n].x+px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_REFLEX(j) || CN_GASIFY(j) >= 60) {
@@ -4843,7 +4809,7 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
   if (cd[n].party) {
     set_view(n);
     for(y=0;y<3 && !friend_magic;y++) {
-	  for(i=0;i<MAX_CHRS_INONE && !friend_magic;i++) {
+	  for(i=0;i<opt_onespace && !friend_magic;i++) {
         if ((j = cd[n].view[4-y][2].chr[i] - 1) < 0) continue;
 	    if (cd[n].party == cd[j].party) friend_magic = 1;
 	  }
@@ -4853,12 +4819,10 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
   dmprintf(n, 0, buf.data(), buf.size(),DMM_MAGIC_FIRE, m->spell);
   check_write(n, buf.data());
   for (x = cd[n].x, y = cd[n].y;;) {
-    if (x + px[d] < 1 || x + px[d] >= MAX_X - 1
-  || y + py[d] < 1 || y + py[d] >= MAX_Y - 1
+    if (x + px[d] < 1 || x + px[d] >= world_w - 1
+  || y + py[d] < 1 || y + py[d] >= world_h - 1
   || (map[y + py[d]][x + px[d]].tip & T_ANTIMAGIC)
-#ifndef NO_SKILL
-  || range-1 > cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_LINE] / 100
-#endif
+  || (!opt_noskill && range-1 > cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_LINE] / 100)
   ) {
       if (f & 2) {
 #if MAX_OBJECTS > 0
@@ -4890,7 +4854,7 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
     }
 #endif
 
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = map[y][x].chr[i] - 1) < 0)
   continue;
       if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -4924,9 +4888,7 @@ void   mg_line_attack(int n, MagicData * m, int f, int f2)
       mg_attack_to(n, j, m, f, f2);
       hit++;
       if (!(f & 1)
-#ifndef NO_SKILL
-       || (hit > cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_PIERCE] / 100)
-#endif
+       || (!opt_noskill && (hit > cd[n].skill[SKL_MAGIC_AT][SKL_MGAT_PIERCE] / 100))
          ) {
 #if MAX_OBJECTS > 0
       if(is_see_magic_effects) {
@@ -4966,25 +4928,19 @@ void   mg_sphere_attack(int n, MagicData * m, int f, int f2)
 #if MAX_OBJECTS > 0
   if (is_see_magic_effects) {
 
-#ifndef NO_SKILL	
-    if (s / 500 > 0)
-#endif
+    if (opt_noskill || (s / 500 > 0))
     {
       for(y=-1;y<2;y++)
         for(x=-1;x<2;x++) {
-#ifndef NO_SKILL	
-          if (std::abs(x)+std::abs(y) <= s/500)
-#endif
+          if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
           {
             move_obj(MExplode[y][x],cd[n].x+x,cd[n].y+y,-1);
           }
         }
     }
-#ifndef NO_SKILL
      else {
       move_obj(MHit,cd[n].x,cd[n].y,-1);
     }
-#endif
 
     display_magics();
   }
@@ -4995,7 +4951,7 @@ void   mg_sphere_attack(int n, MagicData * m, int f, int f2)
   if (cd[n].party) {
     for(y=-1;y<2 && !friend_magic;y++) {
       for(x=-1;x<2 && !friend_magic;x++) {
-	    for(i=0;i<MAX_CHRS_INONE && !friend_magic;i++) {
+	    for(i=0;i<opt_onespace && !friend_magic;i++) {
           if ((j = map[cd[n].y+y][cd[n].x+x].chr[i] - 1) < 0 || j == n)
           	continue;
 	      if (cd[n].party == cd[j].party) friend_magic = 1;
@@ -5008,10 +4964,8 @@ void   mg_sphere_attack(int n, MagicData * m, int f, int f2)
   check_write(n, buf.data());
   for (x = -1; x <= 1; x++)
     for (y = -1; y <= 1; y++) {
-#ifndef NO_SKILL
-     if (std::abs(x)+std::abs(y) <= s/500)
-#endif
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+     if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[cd[n].y+y][cd[n].x+x].chr[i] - 1) < 0)
     continue;
   if (j == n)
@@ -5040,25 +4994,19 @@ void   mg_explode(int n, MagicData * m, int x0, int y0, int f, int f2)
 #if MAX_OBJECTS > 0
   if(is_see_magic_effects) {
 
-#ifndef NO_SKILL
-    if (s / 500 > 0)
-#endif
+    if (opt_noskill || (s / 500 > 0))
     {
       for(y=-1;y<2;y++)
         for(x=-1;x<2;x++) {
-#ifndef NO_SKILL
-          if (std::abs(x)+std::abs(y) <= s/500)
-#endif
+          if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
           {
             move_obj(MExplode[y][x],x0+x,y0+y,-1);
           }
         }
     }
-#ifndef NO_SKILL
      else {
       move_obj(MHit,cd[n].x,cd[n].y,-1);
     }
-#endif
 
     display_magics();
   }
@@ -5066,10 +5014,8 @@ void   mg_explode(int n, MagicData * m, int x0, int y0, int f, int f2)
 
   for (x = -1; x <= 1; x++)
     for (y = -1; y <= 1; y++) {
-#ifndef NO_SKILL
-     if (std::abs(x)+std::abs(y) <= s/500)
-#endif
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+     if (opt_noskill || (std::abs(x)+std::abs(y) <= s/500))
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = map[y+y0][x+x0].chr[i] - 1) < 0)
     continue;
   if (chr_big(j) && big_already(big_done, &nbig, j))
@@ -5131,7 +5077,7 @@ void   mg_area_attack(int n, MagicData * m, int f, int f2)
   dmprintf(n, 0, buf.data(), buf.size(),DMM_AREA_EXCHANGE_COMP, m->spell);
   check_write(n, buf.data());
 
-  for (i = 1; i < MAX_NTTYS + MAX_ENEMIES; i++)
+  for (i = 1; i < MAX_NTTYS + opt_enemies; i++)
     if (cd[i].type) {
       ar2 = (int) (unsigned int) map[cd[i].y][cd[i].x].area;
       if (fld[ar1].floor == fld[ar2].floor) {
@@ -5512,7 +5458,7 @@ void    mg_save_life(int n, MagicData * m, int f)
     mdp *= 5;
 
   pmap = &(map[cd[n].y+py[cd[n].d]][cd[n].x+px[cd[n].d]]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (CN_REFLEX(j) || CN_GASIFY(j) >= 60) {
@@ -5533,9 +5479,7 @@ void    mg_save_life(int n, MagicData * m, int f)
     if (j < MAX_NTTYS) {
       cd[j].think = 0;
       if ((!(cd[n].hp)
-#ifndef NO_SKILL
-       || cd[n].skill[SKL_MAGIC_EF3][SKL_MGEF3_SAVELIFE]/100==99
-#endif
+       || (!opt_noskill && cd[n].skill[SKL_MAGIC_EF3][SKL_MGEF3_SAVELIFE]/100==99)
        ) && n < MAX_NTTYS && std::strcmp(ip_address_check(n),ip_address_check(j)))
         cd[j].think = VF_HEAL;
     }
@@ -5609,13 +5553,13 @@ int    mdp_calc(int n, MagicData * m, int f, int f2, double *mdn)
 
   mdp = frand(mdp) + mdp;
 
-#ifdef NO_SKILL
+if (opt_noskill) {
 
   mdp = mdp * (10000 + cd[n].lv[LV_WIZARD]) / 5000;  /* Wlv によるダメージ加算 old 乗数２～４　ダメージ差２倍 */
 
-#else
+} else {
   mdp = mdp * (5000 + cd[n].lv[LV_WIZARD] + skill_mg_calc(n,m)) / 5000;
-#endif
+}
   /* 職業ボーナス (PHIDM NEO extension)。回復魔法は僧侶/賢者、
      攻撃魔法は魔法使い/賢者の率で増える。引数 f は単体攻撃魔法
      (mg_attack_to) でも 0 になるため、効果種別で振り分ける。 */
@@ -5652,7 +5596,7 @@ void copy_spell(int n, MagicData *m)
     for (x = 0; x < 5; x++) {
       if (cd[n].view[y][x].tip == T_UNKNOWN)
   continue;
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
   if ((j = cd[n].view[y][x].chr[i] - 1) < 0)
     continue;
   if (j == n)
@@ -5802,11 +5746,7 @@ void   charge_spell(int n, int m)
   skillup_magic(n, 0, &(cd[n].md[m]), 0);
 
   if (PER_DICE >
-#ifdef NO_SKILL
-      100 * cd[n].lv[LV_WIZARD]
-#else
-      100 * (cd[n].lv[LV_WIZARD] + cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_CHARGE]) / 2
-#endif
+      (opt_noskill ? 100 * cd[n].lv[LV_WIZARD] : 100 * (cd[n].lv[LV_WIZARD] + cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_CHARGE]) / 2)
       / (mpow
    * (cd[n].weq->fn == cd[n].md[m].fn ? 3 : 6) * lv / cd[n].weq->wp + 1)
   /* 属性と求める宝石の重さ */
@@ -5851,11 +5791,9 @@ void   charge_spell(int n, int m)
       }
     }
     set_fn(n);
-#ifndef NO_SKILL
     /* un-lose magic 20020527 :-P */
-    if (!(cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_CHARGE]/100==99 &&
+    if (opt_noskill || !(cd[n].skill[SKL_MAGIC_SP][SKL_MGSP_CHARGE]/100==99 &&
           PER_DICE < skill_mg_calc(n,&(cd[n].md[m]))/1000))
-#endif
     forget_magic(n, m);
   }
 }
@@ -5990,7 +5928,7 @@ void clear_magic_obj()
 	move_obj(MHit,-1,-1,-1);
 	for(i=0;i<9;i++)
 		move_obj(MExplode[i/3][i%3],-1,-1,-1);
-	for(i=0;i<MAX_OBJECTS;i++)
+	for(i=0;i<opt_objects;i++)
 		if (od[i].gname != nullptr && od[i].x >= 0 && od[i].y >= 0) /* bug fix 20010507 */
 			dobj[od[i].y][od[i].x] = i+1;
 

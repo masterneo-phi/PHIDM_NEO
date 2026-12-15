@@ -72,24 +72,23 @@ static void attack_line(int n, int tx, int ty, int v, int w, int spear, int *asf
   MapData *pmap;
   int    i, j;
 
-  if (tx < 0 || tx >= MAX_X || ty < 0 || ty >= MAX_Y)
+  if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
     return;
   pmap = &(map[ty][tx]);
-  for (i = 0; i < MAX_CHRS_INONE; i++) {
+  for (i = 0; i < opt_onespace; i++) {
     if ((j = pmap->chr[i] - 1) < 0)
       continue;
     if (j == n)
       continue;
     attack_once(n, j, hit_list, nhit, asf);
   }
-#ifndef OLDWEAPON
-  if (spear && !(pmap->tip & T_SPEARBARRIER)) {
+  if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)) {
     tx += v;
     ty += w;
-    if (tx < 0 || tx >= MAX_X || ty < 0 || ty >= MAX_Y)
+    if (tx < 0 || tx >= world_w || ty < 0 || ty >= world_h)
       return;
     pmap = &(map[ty][tx]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
         continue;
       if (j == n)
@@ -97,7 +96,6 @@ static void attack_line(int n, int tx, int ty, int v, int w, int spear, int *asf
       attack_once(n, j, hit_list, nhit, asf);
     }
   }
-#endif
 }
 
 static void big_attack_dir(int n, int x, int y, int dx, int dy,
@@ -141,10 +139,8 @@ void   attack_other(int n)
 
   tp = tp ^ 0x8000;
 
-#ifndef OLDWEAPON
-  /* add for long range spear 20000518 */
-  spear = ((cd[n].weq != nullptr && (cd[n].weq->type & WT_MASK) == WT_SPEAR)? 1 : 0);
-#endif
+  /* add for long range spear 20000518 (oldweapon=1 では無効) */
+  spear = ((!opt_oldweapon && cd[n].weq != nullptr && (cd[n].weq->type & WT_MASK) == WT_SPEAR)? 1 : 0);
 
   if (cd[n].st == ST_ATTACK && cd[n].wt > 0) {
     dmcheck_write(n,DMM_WAIT_ATTACK);
@@ -169,7 +165,7 @@ void   attack_other(int n)
   friend_attack = 0; /* add for party attack 20020917 */
   if (cd[n].party) {
     pmap = &(map[y+w][x+v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
         continue;
       if (cd[j].party == cd[n].party) {
@@ -190,89 +186,81 @@ void   attack_other(int n)
     big_attack_dir(n, x, y, v, w, spear, &asf, hit_list, &nhit);
   } else if (tp & WD_FORE) {
 	pmap = &(map[y+w][x+v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
     }
-#ifndef OLDWEAPON
-    /* add for long range spear 20000518 */
-    if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y+w*2 >= 0 && x+v*2 >= 0 && y+w*2 < MAX_Y && x+v*2 < MAX_X) {  /* 座標 == MAX は配列の外 (c-bugs 4-8) */
+    /* add for long range spear 20000518 (oldweapon=1 では無効) */
+    if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
+     && y+w*2 >= 0 && x+v*2 >= 0 && y+w*2 < world_h && x+v*2 < world_w) {  /* 座標 == MAX は配列の外 (c-bugs 4-8) */
 	pmap = &(map[y+w*2][x+v*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
       }
     }
-#endif
   }
   if ((tp & WD_BACK) && chr_big(n)) {
     big_attack_dir(n, x, y, -v, -w, spear, &asf, hit_list, &nhit);
   } else if (tp & WD_BACK) {
 	pmap = &(map[y-w][x-v]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
     }
-#ifndef OLDWEAPON
-    /* add for long range spear 20000518 */
-    if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y-w*2 >= 0 && x-v*2 >= 0 && y-w*2 < MAX_Y && x-v*2 < MAX_X) {  /* c-bugs 4-8 */
+    /* add for long range spear 20000518 (oldweapon=1 では無効) */
+    if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
+     && y-w*2 >= 0 && x-v*2 >= 0 && y-w*2 < world_h && x-v*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y-w*2][x-v*2]);
-      for (i = 0; i < MAX_CHRS_INONE; i++) {
+      for (i = 0; i < opt_onespace; i++) {
         if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
       }
     }
-#endif
   }
   if ((tp & WD_LEFT) && chr_big(n)) {
     big_attack_dir(n, x, y, w, -v, spear, &asf, hit_list, &nhit);
   } else if (tp & WD_LEFT) {
 	pmap = &(map[y-v][x+w]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
     }
-#ifndef OLDWEAPON
-    /* add for long range spear 20000518 */
-    if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y-v*2 >= 0 && x+w*2 >= 0 && y-v*2 < MAX_Y && x+w*2 < MAX_X) {  /* c-bugs 4-8 */
+    /* add for long range spear 20000518 (oldweapon=1 では無効) */
+    if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
+     && y-v*2 >= 0 && x+w*2 >= 0 && y-v*2 < world_h && x+w*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y-v*2][x+w*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
       }
     }
-#endif
   }
   if ((tp & WD_RIGHT) && chr_big(n)) {
     big_attack_dir(n, x, y, -w, v, spear, &asf, hit_list, &nhit);
   } else if (tp & WD_RIGHT) {
 	pmap = &(map[y+v][x-w]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
   continue;
       attack_once(n, j, hit_list, &nhit, &asf);
     }
-#ifndef OLDWEAPON
-    /* add for long range spear 20000518 */
-    if (spear && !(pmap->tip & T_SPEARBARRIER)
-     && y+v*2 >= 0 && x-w*2 >= 0 && y+v*2 < MAX_Y && x-w*2 < MAX_X) {  /* c-bugs 4-8 */
+    /* add for long range spear 20000518 (oldweapon=1 では無効) */
+    if (!opt_oldweapon && spear && !(pmap->tip & T_SPEARBARRIER)
+     && y+v*2 >= 0 && x-w*2 >= 0 && y+v*2 < world_h && x-w*2 < world_w) {  /* c-bugs 4-8 */
 	pmap = &(map[y+v*2][x-w*2]);
-    for (i = 0; i < MAX_CHRS_INONE; i++) {
+    for (i = 0; i < opt_onespace; i++) {
       if ((j = pmap->chr[i] - 1) < 0)
           continue;
         attack_once(n, j, hit_list, &nhit, &asf);
       }
     }
-#endif
   }
   if (asf) {
     if (cd[n].weq != nullptr) {
@@ -345,10 +333,9 @@ void attack_to(int as, int ds)
         atp = (int)std::floor( (double)atp * ( (double)( 100 + bs ) / 100. ) );
     }
 /* ここまで by NEO 20120206 */
-#ifndef OLDWEAPON
-  /* add for counter attack 20000518 */
+  /* add for counter attack 20000518 (oldweapon=1 では無効) */
   counter = 0;
-  if (counter_effect != 0) { /* カウンター効果係数が0だとカウンター処理しない added by NEO 2011/12/10 */
+  if (!opt_oldweapon && counter_effect != 0) { /* カウンター効果係数が0だとカウンター処理しない added by NEO 2011/12/10 */
   	if (cd[ds].st == ST_ATTACK && !TCN_BERSERK(as) && (as < MAX_NTTYS || cd[as].at == AT_COUNTER)) {
   	  /* com の中で最初に 'A' が出る位置でカウンター係数が決まる。
   	     switch は字下げに反してループの外にある (ループ本体は
@@ -398,11 +385,10 @@ void attack_to(int as, int ds)
   	  }
   	}
   }
-#endif
 
-#ifdef NO_SKILL
+if (opt_noskill) {
   cd[as].wt = cd[as].wt * (10000.0 - cd[as].lv[LV_FIGHTER]) / 5000;
-#else
+} else {
   /* add for weapon skill 20020501 */
   skill_w = cd[as].skill[SKL_WEAPON][tp/WT_PLACE];
   skill_o = cd[as].skill[SKL_WEAPON][otp/WT_PLACE];
@@ -411,7 +397,7 @@ void attack_to(int as, int ds)
   cd[as].wt *= (10000.0 - cd[as].lv[LV_FIGHTER]) / 5000;
   /* add for weapon skill 20020501 */
   cd[as].wt *= (10000.0 - skill_o) / 5000;
-#endif
+}
 
   if (jb_job(as) == 6)  /* 盗賊の攻撃ウェイト軽減 (PHIDM NEO extension) */
     cd[as].wt = cd[as].wt * (100 - jb_rate(6, 0)) / 100;
@@ -421,11 +407,11 @@ void attack_to(int as, int ds)
   check_write(as, (char *)"#attack\n");
   if (atp < 1)
     atp = 1;
-#ifdef NO_SKILL
+if (opt_noskill) {
   special = (as < MAX_NTTYS ? spat_check(cd[as].com, otp / WT_PLACE, cd[as].str, sizeof(cd[as].str),0) : 0); /* 技のチェック */
-#else
+} else {
   special = (as < MAX_NTTYS ? spat_check(cd[as].com, otp / WT_PLACE, cd[as].str, sizeof(cd[as].str),skill_o) : 0);
-#endif
+}
   if (special) {
     dmprintf(as,ds, buf.data(), buf.size(), DMM_SPECIAL_ATTACK, cd[as].str);
     write_companion(ds, as, buf.data(), 0);
@@ -447,20 +433,24 @@ void attack_to(int as, int ds)
   else
     dmg = (std::abs(frand(24) - 9) + 1) * atp; /* STINGER と SPEAR の場合 */
   /* change for technical sword 20000518 */
-#ifdef OLDWEAPON
+if (opt_oldweapon) {
   dmg = dmg * (100 + special) / 100;
-#else
-
-#ifdef NO_SKILL
-  dmg = dmg * (100 + special * (tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2))) / 100; /* 剣(5倍),ブレード(等倍),その他(2倍)の技効果を加算 */
-#else
+} else if (opt_noskill) {
+  /* 係数は phi.variant の dmg_coef_* 定義。tp 別が優先、次に otp 別、
+     無ければ dmg_coef_default。既定は剣5・ブレード1・その他2・分母100
+     (Guran プリセットは牙3・拳5・その他2・分母150)。 */
+  int dmg_coef = variant_params.dmg_coef_default;
+  if (variant_params.dmg_coef_otp[otp / WT_PLACE] != PHI_VARIANT_COEF_NONE)
+    dmg_coef = variant_params.dmg_coef_otp[otp / WT_PLACE];
+  if (variant_params.dmg_coef_tp[tp / WT_PLACE] != PHI_VARIANT_COEF_NONE)
+    dmg_coef = variant_params.dmg_coef_tp[tp / WT_PLACE];
+  dmg = dmg * (100 + special * dmg_coef) / variant_params.dmg_denominator; /* 剣(5倍),ブレード(等倍),その他(2倍)の技効果を加算 */
+} else {
   /* change for weapon skill 20020501 */
   dmg *= (100 + special * ((tp == WT_SWORD ? 5 : (otp == WT_BLADE ? 1 : 2)) * ((5000.0 + skill_o)/10000.0))) / 100;
-#endif
+}
 
-#endif
-
-#ifdef NO_SKILL
+if (opt_noskill) {
 
 if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
   dmg = dmg * (5000 + cd[as].lv[LV_FIGHTER] * 2) / 5000; /* 乗数１～５ ダメージ差５倍 2011/12/6 */
@@ -469,10 +459,10 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
 } else
   dmg = dmg * (10000 + cd[as].lv[LV_FIGHTER]) / 5000;  /* Flv によるダメージ加算 old 乗数２～４　ダメージ差２倍 */
 
-#else
+} else {
   /* change for weapon skill 20020501 */
   dmg = dmg * (5000 + cd[as].lv[LV_FIGHTER] + skill_o) / 5000;
-#endif
+}
   dmg = fn(cd[as].afn, cd[ds].dfn, dmg); /* ダメージに新属性(レインボー,ミラー,プリズム)の係数を加算 */
   if (ae == AE_LAW) {
     dmg = dmg * (150-cd[as].align)*((cd[ds].align+1)*2-cd[as].align)/10000; /* Holy attack のダメージ加算 */
@@ -483,11 +473,7 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
     dmg = dmg / 3; /* Party の場合はダメージを1/3に */
   if (cd[as].weq != nullptr) {
     /* change for weapon skill 20020501 */
-#ifdef NO_SKILL
-    if (PER_DICE < cd[as].weq->wp / 10 + 1 && PER_DICE >= cd[as].lv[LV_FIGHTER] / 100
-#else
-    if (PER_DICE < cd[as].weq->wp / 10 + 1 && PER_DICE >= (cd[as].lv[LV_FIGHTER] + skill_o)/ 200
-#endif
+    if (PER_DICE < cd[as].weq->wp / 10 + 1 && PER_DICE >= (opt_noskill ? cd[as].lv[LV_FIGHTER] / 100 : (cd[as].lv[LV_FIGHTER] + skill_o)/ 200)
   && otp != WT_FIST && otp != WT_FANG
   && cd[as].type == CT_NORMAL &&
   (cd[as].weq->type & MT_MASK) != MT_NOBREAK) {
@@ -539,33 +525,28 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
   hr = PER_DICE;
   /* 武闘家のクリティカル率ボーナス (PHIDM NEO extension)。
      閾値式は NO_SKILL 版とスキル版で異なるため、ダイス側に加算して
-     両分岐 (と OLDWEAPON) に一様に効かせる。 */
+     両分岐 (と oldweapon) に一様に効かせる。 */
   int jb_crit = (jb_job(as) == 3) ? jb_rate(3, 0) : 0;
+  /* クリティカル閾値の技評価は phi.variant の crit_* 定義
+     (既定 crit_add=1+special/10、crit_special=20+special)。 */
+  int crit_add = variant_params.crit_add_base
+                   + special / variant_params.crit_add_div;
+  int crit_special = variant_params.crit_special_base
+                       + special / variant_params.crit_special_div;
   /* change for technical criticalize 20000518 */
   /* change for defence against blade critical 20010703 */
-#ifdef OLDWEAPON
-  if (hr + jb_crit >= (tp != WT_BLADE ? 99 : 95 - (cd[as].lv[LV_FIGHTER] / 150)))
-#else
-
-#ifdef NO_SKILL
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) )
-#else
-  if (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? (1+special/10) : (5*(20+special)*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )
-#endif
-
-#endif
+  if (opt_oldweapon ? (hr + jb_crit >= (tp != WT_BLADE ? 99 : 95 - (cd[as].lv[LV_FIGHTER] / 150)))
+      : (opt_noskill ? (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? crit_add : (5*crit_special*(cd[as].lv[LV_FIGHTER]+5001   )/20/5000))/(friend_attack?3:1) ) : (hr + jb_crit >= 100 - ((tp != WT_BLADE || cd[ds].st == ST_DEFEND) ? crit_add : (5*crit_special*(cd[as].lv[LV_FIGHTER]+skill_w)/20/5000))/(friend_attack?3:1) )))
   {
     dmprintf(as,ds, buf.data(), buf.size(),DMM_CRITICAL);
     write_companion(ds, as, buf.data(), 0);
-#ifndef OLDWEAPON
-    /* add for blade weak point 20000519 */
-    if (otp == WT_BLADE) {
+    /* add for blade weak point 20000519 (oldweapon=1 では無効) */
+    if (!opt_oldweapon && otp == WT_BLADE) {
       if (axe_blade_setting == 1) /* 斧＆ブレード補正がONの場合 added by NEO 2011/12/8 */
       cd[as].wt *= (2 + (((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) / 50)); /* Wait時間を敵DEFに応じて設定 changed by NEO 2011/12/10 */
       else
       cd[as].wt *= 2; /* Wait時間を2倍に default */
-    }     
-#endif
+    }
   } else {
     if (cd[as].weq == nullptr) {
       hr = hr * (100 / (tp == WT_WHIP ? 1 : 2)) / 100;
@@ -574,11 +555,7 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
     }
     hr += (100 - hr) * (100 + special) / 100;
 
-#ifdef NO_SKILL
-    if (hr + lv_dice(cd[as].lv[LV_FIGHTER]) < avr + lv_dice(cd[ds].lv[LV_FIGHTER]))
-#else
-    if (hr + lv_dice((cd[as].lv[LV_FIGHTER]+skill_w)/2) < avr + lv_dice((cd[ds].lv[LV_FIGHTER])+skill_ds)/2)
-#endif
+    if (opt_noskill ? (hr + lv_dice(cd[as].lv[LV_FIGHTER]) < avr + lv_dice(cd[ds].lv[LV_FIGHTER])) : (hr + lv_dice((cd[as].lv[LV_FIGHTER]+skill_w)/2) < avr + lv_dice((cd[ds].lv[LV_FIGHTER])+skill_ds)/2))
     {
       dmprintf(as,ds, buf.data(), buf.size(),DMM_MISS_ATTACK);
       write_companion(ds, as, buf.data(), 0);
@@ -607,28 +584,27 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
         return;
       }
   }
-#ifdef OLDWEAPON
-    if (tp == WT_AXE || tp == WT_STRIKER)
-      if (tp == WT_AXE)
+    if (opt_oldweapon) {
+      if (tp == WT_AXE || tp == WT_STRIKER)
+        if (tp == WT_AXE)
   dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) / ((cd[as].lv[LV_FIGHTER] > 1999) ? 2 : 1.25 + cd[as].lv[LV_FIGHTER] / 3000.0)) / 100;
-      else
+        else
   dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) / ((cd[as].lv[LV_FIGHTER] > 1999) ? 2 : 1.5 + cd[as].lv[LV_FIGHTER] / 4000.0)) / 100;
-#else
+      else
+        dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds))) / 100;
+    } else if (tp == WT_AXE) {
     /* change for technical axe 20000530 */
-    if (tp == WT_AXE)
 
-#ifdef NO_SKILL
+if (opt_noskill) {
      if (axe_blade_setting == 1) { /* 斧＆ブレード補正がONの場合 added by NEO 2011/12/8 */
   dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) * (100 - ((5 + 5 * (cd[as].lv[LV_FIGHTER]) / 5000.0)*(1 + special/25.0)) / 2 )/100) / 100; /* 斧の場合の減算を１／２に changed by NEO 2011/12/8 */
      } else
   dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) * (100 - (5 + 5 * (cd[as].lv[LV_FIGHTER]) / 5000.0)*(1 + special/25.0))/100) / 100; /* 斧の場合 default */
 /* ダメージを敵の防御率分減少(メンタル,エナジーの場合はMrpで) */
-#else
+} else {
   dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds)) * (100 - (5 + 5 * (cd[as].lv[LV_FIGHTER]+skill_w) / 10000.0)*(1 + special/25.0))/100) / 100;
-#endif
-
-#endif
-    else
+}
+    } else
       dmg = dmg * (100 - ((ae == AE_MENTAL || ae == AE_ENERGY) ? mr_rate(ds) : df_rate(ds))) / 100; /* その他の武器の場合 */
   }
 
@@ -671,16 +647,11 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
   }
   /* 変化してもメッセージはなし */
 
-#ifndef OLDWEAPON
-  /* add for spear knock back 20000601 */
-  if (tp == WT_SPEAR) {
+  /* add for spear knock back 20000601 (oldweapon=1 では無効) */
+  if (!opt_oldweapon && tp == WT_SPEAR) {
     if (std::abs(cd[as].x-cd[ds].x) < 2 && std::abs(cd[as].y-cd[ds].y) < 2 &&
 
-#ifdef NO_SKILL
-        PER_DICE < 15 + cd[as].lv[LV_FIGHTER] / 500 + weight / 5)
-#else
-        PER_DICE < 15 + (cd[as].lv[LV_FIGHTER] + skill_w) / 1000 + weight / 5)
-#endif
+        PER_DICE < 15 + (opt_noskill ? cd[as].lv[LV_FIGHTER] / 500 : (cd[as].lv[LV_FIGHTER] + skill_w) / 1000) + weight / 5)
         {
           move_chr(ds, cd[ds].x, cd[ds].y,
              cd[ds].x * 2 - cd[as].x,
@@ -690,7 +661,6 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
         return;
     }
   }
-#endif
 
   if (dmg < 0)
     dmg = 0;
@@ -783,31 +753,22 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
       set_fn(ds);
     }
   }
-#ifndef OLDWEAPON
-  /* add for Weapon break 20000525 */
-  if (tp == WT_STRIKER) {
+  /* add for Weapon break 20000525 (oldweapon=1 では無効) */
+  if (!opt_oldweapon && tp == WT_STRIKER) {
     /* add ATP Down 20000526 */
-#ifdef NO_SKILL
-    if (PER_DICE < (10 + special / 10) * weight / 24)
-#else
-    if (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 24 /(friend_attack+1))
-#endif
+    if (opt_noskill ? (PER_DICE < (10 + special / 10) * weight / 24) : (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 24 /(friend_attack+1)))
     {
         if (CN_COAT(ds) == 0)
           NCN_COAT(ds) = 1;
-#ifdef NO_SKILL
+if (opt_noskill) {
         CN_COAT(ds) -= (frand(weight / 2 + 1) + weight / 2 + 1) / 5;
-#else
+} else {
         CN_COAT(ds) -= (frand(weight / 2 + 1) + weight / 2 + 1) / 5 * ((5000+skill_w)/5000.0);
-#endif
+}
         dmprintf(as,ds, buf.data(), buf.size(),DMM_HAMMER_ATPDOWN);
         write_companion(ds, as, buf.data(), 0);
     }
-#ifdef NO_SKILL
-    if (cd[ds].weq != nullptr && PER_DICE < (10 + special/10) * weight / 32)
-#else
-    if (cd[ds].weq != nullptr && PER_DICE < (10 + special/10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1))
-#endif
+    if (opt_noskill ? (cd[ds].weq != nullptr && PER_DICE < (10 + special/10) * weight / 32) : (cd[ds].weq != nullptr && PER_DICE < (10 + special/10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1)))
     {
       if (degrade(cd[ds].weq)==2) {
         dmprintf(ds, as, buf.data(), buf.size(),DMM_BROKEN_WEAPON);
@@ -819,39 +780,30 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
       }
     }
     /* add Slow 20000526 */
-#ifdef NO_SKILL
-    if (PER_DICE < (10 + special / 10) * weight / 32 && CN_HASTE(ds) >=0)
-#else
-    if (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1) && CN_HASTE(ds) >=0)
-#endif
+    if (opt_noskill ? (PER_DICE < (10 + special / 10) * weight / 32 && CN_HASTE(ds) >=0) : (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1) && CN_HASTE(ds) >=0))
     {
         if (CN_HASTE(ds) == 0)
           NCN_HASTE(ds) = 1;
-#ifdef NO_SKILL
+if (opt_noskill) {
         CN_HASTE(ds) -= (frand(weight / 2 + 1) + weight / 2 + 1) / 3;
-#else
+} else {
         CN_HASTE(ds) -= (frand(weight / 2 + 1) + weight / 2 + 1) / 3 * ((5000+skill_w)/5000.0) ;
-#endif
+}
         dmprintf(as,ds, buf.data(), buf.size(),DMM_HAMMER_SLOW);
         write_companion(ds, as, buf.data(), 0);
     }
     /* add Confuse 20000526 */
-#ifdef NO_SKILL
-    if (PER_DICE < (10 + special / 10) * weight / 32 && !CN_CONFUSE(ds))
-#else
-    if (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1) && !CN_CONFUSE(ds))
-#endif
+    if (opt_noskill ? (PER_DICE < (10 + special / 10) * weight / 32 && !CN_CONFUSE(ds)) : (PER_DICE < (10 + special / 10) * weight * ((5000+skill_w)/5000.0) / 32 /(friend_attack+1) && !CN_CONFUSE(ds)))
     {
-#ifdef NO_SKILL
+if (opt_noskill) {
         CN_CONFUSE(ds) = (frand(weight / 2 + 1) + weight / 2 + 1) / 8;
-#else
+} else {
         CN_CONFUSE(ds) = (frand(weight / 2 + 1) + weight / 2 + 1) / 8 * (5000+skill_w)/5000.0 ;
-#endif
+}
         dmprintf(as,ds, buf.data(), buf.size(),DMM_HAMMER_CONFUSE);
         write_companion(ds, as, buf.data(), 0);
     }
   }
-#endif
 /* ↓スイッチデータ追加 2005/11/26 Savarl.F */
 /*  if (i)	*/
 /*    kill_other(as, ds, LV_FIGHTER);	*/
@@ -901,47 +853,30 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
 
   if (tp == WT_FANG)
   /* change for technical drain 20000518 */
-#ifdef OLDWEAPON
+if (opt_oldweapon) {
     (void) hp_dmg(as, dmg / 10, 0);
-#else
-
-#ifdef NO_SKILL
+} else if (opt_noskill) {
     (void) hp_dmg(as, dmg / 10 * (1 + special / 20), 0);
-#else
+} else {
     (void) hp_dmg(as, dmg / 10 * (1 + special / 20) * ((5000+skill_w)/5000.0) , 0);
-#endif
-
-#endif
+}
   if (!i && tp == WT_WHIP && !CN_PALSY(ds) && dmg >= 100
-#ifdef NO_SKILL
-      && 10 + lv_dice(cd[ds].lv[LV_FIGHTER]) < PER_DICE + lv_dice(cd[as].lv[LV_FIGHTER]))
-#else
-      && 10 + lv_dice((cd[ds].lv[LV_FIGHTER]+skill_ds)/2) < PER_DICE/(friend_attack+1) + lv_dice((cd[as].lv[LV_FIGHTER]+skill_w)/2))
-#endif
+      && (opt_noskill ? (10 + lv_dice(cd[ds].lv[LV_FIGHTER]) < PER_DICE + lv_dice(cd[as].lv[LV_FIGHTER])) : (10 + lv_dice((cd[ds].lv[LV_FIGHTER]+skill_ds)/2) < PER_DICE/(friend_attack+1) + lv_dice((cd[as].lv[LV_FIGHTER]+skill_w)/2))))
      {
     /* change for technical bind 20000526 */
-#ifdef OLDWEAPON
+if (opt_oldweapon) {
     CN_PALSY(ds) = dmg / 100 + 1;
-#else
-
-#ifdef NO_SKILL
+} else if (opt_noskill) {
     CN_PALSY(ds) = (dmg / 100 + 1) * (1 + special/20);
-#else
+} else {
     CN_PALSY(ds) = (dmg / 100 + 1) * (1 + special/20) * ((5000+skill_w)/5000.0) ;
-#endif
-
-#endif
+}
     dmprintf(as,ds, buf.data(), buf.size(),DMM_WHIP_PALSY);
     write_companion(ds, as, buf.data(), 0);
   }
-#ifndef OLDWEAPON
-  /* add for strike back 20000601 */
-  if (tp == WT_STINGER && cd[ds].weq != nullptr && (cd[ds].weq->type & MT_MASK) != MT_NOBREAK) {
-#ifdef NO_SKILL
-    if (PER_DICE < (cd[as].lv[LV_FIGHTER] / 500) * (1 + special / 20))
-#else
-    if (PER_DICE < ((cd[as].lv[LV_FIGHTER] + skill_w) / 1000) * (1 + special / 20)/(friend_attack+1))
-#endif
+  /* add for strike back 20000601 (oldweapon=1 では無効) */
+  if (!opt_oldweapon && tp == WT_STINGER && cd[ds].weq != nullptr && (cd[ds].weq->type & MT_MASK) != MT_NOBREAK) {
+    if (opt_noskill ? (PER_DICE < (cd[as].lv[LV_FIGHTER] / 500) * (1 + special / 20)) : (PER_DICE < ((cd[as].lv[LV_FIGHTER] + skill_w) / 1000) * (1 + special / 20)/(friend_attack+1)))
     {
       int wi;
       dmprintf(ds, as, buf.data(), buf.size(),DMM_RAPIER_DROP);
@@ -963,7 +898,6 @@ if (attack_effect == 1) { /* 新攻撃効果設定 added by NEO 2011/12/6 */
       set_fn(ds);
     }
   }
-#endif
   /* ここの i はダメージの結果。スティンガー処理は wi を使うため、
      tp == WT_STINGER でも i は差し替わらない (c-bugs 4-7 で修正)。 */
   if (!i && wtp == IT_WEAPON && cd[ds].type < CT_MAGICAL
@@ -1236,6 +1170,7 @@ char *special_com[16][13] =
   {"", "", "", "", "", "", "", "", "", "", "", "", ""}
 };
 
+
 namespace {
 
 /* 技の表示名。special_com と同じ並びで、spat_check() が使う。 */
@@ -1275,7 +1210,62 @@ constexpr std::array<std::array<const char *, 13>, 16> kSpecialAt =
   {"", "", "", "", "", "", "", "", "", "", "", "", ""}
 }};
 
+
 } // namespace
+
+/* phi.variant で定義される技テーブル (既定は通常表のコピー)。
+   コマンドは最大15バイト、技名は最大127バイト。 */
+char variant_special_com[16][13][16];
+char variant_special_at[16][13][128];
+
+void variant_init_defaults(void)
+{
+  int i, j;
+  std::memset(&variant_params, 0, sizeof(variant_params));
+  variant_params.dr_multiplier = 10;
+  variant_params.dr_complexity_bonus = 0;
+  variant_params.cross_dampen = 0;
+  variant_params.dmg_denominator = 100;
+  variant_params.dmg_coef_default = 2;
+  for (i = 0; i < 16; i++) {
+    variant_params.dmg_coef_tp[i] = PHI_VARIANT_COEF_NONE;
+    variant_params.dmg_coef_otp[i] = PHI_VARIANT_COEF_NONE;
+    variant_params.tech_disable[i] = 0;
+  }
+  variant_params.dmg_coef_tp[WT_SWORD / WT_PLACE] = 5;
+  variant_params.dmg_coef_otp[WT_BLADE / WT_PLACE] = 1;
+  variant_params.crit_add_base = 1;
+  variant_params.crit_add_div = 10;
+  variant_params.crit_special_base = 20;
+  variant_params.crit_special_div = 1;
+  variant_params.degrade_atp_num = 15;
+  variant_params.degrade_atp_den = 16;
+  variant_params.degrade_er_num = 7;
+  variant_params.degrade_er_den = 8;
+  for (i = 0; i < 4; i++)
+    std::strcpy(variant_params.ae_saga[i], "Saga");
+  for (i = 0; i < 16; i++)
+    for (j = 0; j < 13; j++) {
+      /* 通常表の一部行は13件未満で残りが nullptr */
+      std::strncpy(variant_special_com[i][j],
+                   special_com[i][j] ? special_com[i][j] : "", 
+                   sizeof(variant_special_com[i][j]) - 1);
+      variant_special_com[i][j][sizeof(variant_special_com[i][j]) - 1] = '\0';
+      std::strncpy(variant_special_at[i][j],
+                   kSpecialAt[i][j] ? kSpecialAt[i][j] : "", 
+                   sizeof(variant_special_at[i][j]) - 1);
+      variant_special_at[i][j][sizeof(variant_special_at[i][j]) - 1] = '\0';
+    }
+}
+
+/* 現在有効な技表の先頭コマンド長 (skillup_weapon 用)。
+   tech_disable の武器種は 0。 */
+int special_com_top_len(int tp)
+{
+  if (variant_params.tech_disable[tp])
+    return (0);
+  return ((int) std::strlen(variant_special_com[tp][0]));
+}
 
 int spat_check(char *com, int tp, char *str, int len, int skill)
 {
@@ -1291,23 +1281,36 @@ int spat_check(char *com, int tp, char *str, int len, int skill)
       *(p++) = com[i];
   *p = 0;
   dr = 0;
-#ifndef NO_SKILL
+if (!opt_noskill) {
   skill /= 100;
   skill = fisqrt(skill+1);
-#endif
+}
   /* 空文字列のパターンは strncmp の長さ 0 で常に一致するため、
      実パターンが無ければ末尾の空欄で break する。その場合 dr は
      0 のままで、技名だけが str へ写る (呼び出し側は special が
      0 のとき使わない)。 */
+  /* 技表と dr は phi.variant の定義 (既定は通常表、dr=長さx10)。
+     tech_disable の武器種は技が出ない。 */
+  if (variant_params.tech_disable[tp]) {
+    if (len > 0)
+      str[0] = '\0';
+    return (0);
+  }
   for (i = 0; i < 13; i++)
-#ifdef NO_SKILL
-    if (!std::strncmp(buf.data(), special_com[tp][i], std::strlen(special_com[tp][i])))
-#else
-    if (!std::strncmp(buf.data(), special_com[tp][i], (j=std::strlen(special_com[tp][i]))) && j<=skill)
-#endif
+    if (!std::strncmp(buf.data(), variant_special_com[tp][i],
+                      (j = (int) std::strlen(variant_special_com[tp][i])))
+        && (opt_noskill || j <= skill))
     {
-      strlcpy(str, kSpecialAt[tp][i],len);
-      dr = std::strlen(special_com[tp][i]) * 10;
+      strlcpy(str, variant_special_at[tp][i], len);
+      dr = j * variant_params.dr_multiplier;
+      /* 複雑度ボーナス: コマンドの文字が変わるたびに加算
+         (Guran プリセットでは +15) */
+      for (j = 2; j < (int) std::strlen(variant_special_com[tp][i]); j++) {
+        if (variant_special_com[tp][i][j-1]
+            != variant_special_com[tp][i][j]) {
+          dr += variant_params.dr_complexity_bonus;
+        }
+      }
       break;
     }
   return (dr);
@@ -1466,11 +1469,15 @@ int speed_degrade(ItemData *id)
   case IT_WEAPON:
     id->wp--;
     if (id->ATP > 0)
-      id->ATP = id->ATP * 15 / 16;
+      /* 劣化率は phi.variant の degrade_atp 定義 (既定 15/16) */
+      id->ATP = id->ATP * variant_params.degrade_atp_num
+                  / variant_params.degrade_atp_den;
     if (id->ATP <= 0)
       id->ATP = 1;
     if (id->ER > 0)
-      id->ER  = id->ER * 7 / 8;
+      /* 劣化率は phi.variant の degrade_er 定義 (既定 7/8) */
+      id->ER  = id->ER * variant_params.degrade_er_num
+                  / variant_params.degrade_er_den;
     break;
   case IT_FOOD:
     id->wp--;

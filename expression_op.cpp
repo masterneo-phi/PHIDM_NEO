@@ -103,7 +103,7 @@ int get_token(char **p,int *lpt,ATOM *abf)
 		a.kind = EXP_VARIABLE;
 		a.type = VAR_INT_A;
 		a.NAME = **p;
-		a.size = (**p == 'x' ? GVAR_MAX : (**p == 'y' ? PVAR_MAX : SVAR_MAX));
+		a.size = (**p == 'x' ? opt_gvars : (**p == 'y' ? opt_pvars : opt_svars));
 		(*p)++;
 		if (put_token(a,lpt,abf) < 0)
 			return (-1);
@@ -878,16 +878,16 @@ int calc_expression(int n,int *lpt,ATOM *abf)
 								 * の実行後にフラグ条件のスイッチ
 								 * が動く。 */
 								if ((int*)a1.ADDRESS >= generic_variable &&
-									(int*)a1.ADDRESS < generic_variable+GVAR_MAX) {
-									gfbuf2[gfn2++] =GFLAG_MAX+PFLAG_MAX+((int*)a1.ADDRESS-generic_variable);
+									(int*)a1.ADDRESS < generic_variable+opt_gvars) {
+									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+((int*)a1.ADDRESS-generic_variable);
 								}
 								if ((int*)a1.ADDRESS >= cd[n].pvar &&
-									(int*)a1.ADDRESS < cd[n].pvar+PVAR_MAX) {
-									gfbuf2[gfn2++] =GFLAG_MAX+PFLAG_MAX+GVAR_MAX+((int*)a1.ADDRESS-cd[n].pvar);
+									(int*)a1.ADDRESS < cd[n].pvar+opt_pvars) {
+									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+opt_gvars+((int*)a1.ADDRESS-cd[n].pvar);
 								}
 								if ((int*)a1.ADDRESS >= cd[n].svar &&
-									(int*)a1.ADDRESS < cd[n].svar+SVAR_MAX) {
-									gfbuf2[gfn2++] =GFLAG_MAX+PFLAG_MAX+GVAR_MAX+PVAR_MAX+((int*)a1.ADDRESS-cd[n].svar);
+									(int*)a1.ADDRESS < cd[n].svar+opt_svars) {
+									gfbuf2[gfn2++] =opt_gflags+PFLAG_MAX+opt_gvars+opt_pvars+((int*)a1.ADDRESS-cd[n].svar);
 								}
 								/* 所持金の増減は税に反映する。 */
 								if ((int*)a1.ADDRESS == &(cd[n].gp))
@@ -925,7 +925,16 @@ int calc_expression(int n,int *lpt,ATOM *abf)
 						 * 前の条件で範囲外になる。 */
 						if (a1.size < a2.VAL ||
 							1 > a2.VAL) {
-							log_error(ERRM_RANGEOUT);
+							/* どの変数空間が足りないか分かるよう、
+							 * 添字と上限を併記する (2026-12-14)。
+							 * size が phi.opt の gvars/pvars/svars の
+							 * どれかと一致すれば、その設定不足。 */
+							char mes[128];
+							snprintf(mes, sizeof(mes),
+								"%s (index %d, size %lu)",
+								ERRM_RANGEOUT, a2.VAL,
+								(unsigned long)a1.size);
+							log_print(mes);
 							return (-1);
 						}
 						a2.VAL--;

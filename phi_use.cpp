@@ -2,6 +2,7 @@
 /*  Phantasmal Island ( Dungeon Master )  1994-5(C)b-Yak-38 */
 
 #include  <array>
+#include  <vector>
 #include  <cstddef>
 #include  <cstdio>
 #include  <cstdlib>
@@ -58,7 +59,12 @@ struct ResourceTerrain {
   const char *message;
 };
 
-constexpr std::array<ResourceTerrain, 9> kResourceTerrains = {{
+/* DMM_* は実行時の言語選択 (三項式) のため constexpr にできない。
+   初回使用時 (gameplay 中、phi.opt 読込後) に初期化される
+   関数ローカル static にする。第3段階。 */
+const std::array<ResourceTerrain, 9> &resource_terrains()
+{
+  static const std::array<ResourceTerrain, 9> t = {{
   {T_PLANT, DMM_RESOURCE_FLOWER},   /* RS_PLANT */
   {T_TREE, DMM_RESOURCE_TREE},      /* RS_TREE */
   {T_WATER, DMM_RESOURCE_WATER},    /* RS_WATER */
@@ -68,7 +74,9 @@ constexpr std::array<ResourceTerrain, 9> kResourceTerrains = {{
   {T_SGATE, DMM_RESOURCE_SECRET},   /* RS_SDOOR */
   {T_BOX, DMM_RESOURCE_CIRCLE},     /* RS_SAFE */
   {T_GLASS, DMM_RESOURCE_GLASS},    /* RS_GLASS */
-}};
+  }};
+  return t;
+}
 
 /* 敵スロットの実体を消滅させる。charge_appear() と
  * charge_disappear() で同一の塊だったため1つにまとめた。
@@ -211,7 +219,7 @@ int use_item(int n, int in)
   case IT_RESOURCE:
     x = cd[n].x + px[cd[n].d];
     y = cd[n].y + py[cd[n].d];
-    if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1) {
+    if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1) {
       dmcheck_write(n, DMM_RESOURCE_OUT);
       return (0);
     }
@@ -233,7 +241,7 @@ int use_item(int n, int in)
     else {
       if (cd[n].id[in].UE >= RS_PLANT && cd[n].id[in].UE <= RS_GLASS) {
         const ResourceTerrain &rule =
-            kResourceTerrains[cd[n].id[in].UE - RS_PLANT];
+            resource_terrains()[cd[n].id[in].UE - RS_PLANT];
         map[y][x].tip = ((map[y][x].tip & TCLEAR) | rule.tip);
         dmcheck_write(n, const_cast<char *>(rule.message));
       } else {
@@ -356,7 +364,7 @@ int use_item(int n, int in)
       i = cd[n].id[in].op[1];
       i = (i - (i % 10)) / 10  * 16 + (i % 10);
 
-      if (i < GFLAG_MAX)
+      if (i < opt_gflags)
       {
         change_flag(n,i,FLAG_ON,1);
         load_switch(n, cd[n].x, cd[n].y, 10);
@@ -449,11 +457,11 @@ int use_charge(int n, ItemData *id)
 int charge_appear(int n, ItemData *id)
 {
   int    j, k, m;
-  std::array<int, MAX_ENEMIES> cbuf;
+  std::vector<int> cbuf(opt_enemies);
 
   /* m は一致した定義の数合計だが、この後使われない (元のまま)。 */
   k = m = 0;
-  for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+  for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
     if ((ed_o[j].apc == 3) && ed_o[j].apnm == id->name) {
       cbuf[j] = -1;
       m += ed_o[j].nm;    /* 数合計 */
@@ -469,7 +477,7 @@ int charge_appear(int n, ItemData *id)
     return (0);
   }
   for (j = MAX_NTTYS; j < enmax; j++) {
-    if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+    if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
       /* 実体があれば消滅させる (戻り値は使わない)。 */
       clear_enemy_instance(j);
       cd[j].wt = fsps(80, ed_o[cd[j].et].apt, 990000);
@@ -483,9 +491,9 @@ int charge_appear(int n, ItemData *id)
 int charge_disappear(int n, ItemData *id)
 {
   int    j, k;
-  std::array<int, MAX_ENEMIES> cbuf;
+  std::vector<int> cbuf(opt_enemies);
 
-  for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+  for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
     if ((ed_o[j].apc == 3) && ed_o[j].apdm == id->name) {
       cbuf[j] = -1;
     } else {
@@ -494,7 +502,7 @@ int charge_disappear(int n, ItemData *id)
   }
   k = 0;
   for (j = MAX_NTTYS; j < enmax; j++) {
-    if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et]) {
+    if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et]) {
       if (clear_enemy_instance(j))
         k++;
       cd[j].wt = 0;

@@ -11,8 +11,8 @@
 #define ATOMBUF_SIZE 500
 
 extern ItemData putbuf;
-extern int    gfbuf[GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX];  /* 前回変更されたフラグ */
-extern int    gfbuf2[GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX]; /* 今回変更したフラグ */
+extern int   *gfbuf;  /* 前回変更されたフラグ (opt_gflags+PFLAG_MAX+opt_gvars+opt_pvars+opt_svars 件、第9・10段階) */
+extern int   *gfbuf2; /* 今回変更したフラグ (同上) */
 extern int    gfn;
 extern int    gfn2;
 
@@ -102,6 +102,8 @@ int    save_cd_safe(int, int);
 int    save_sav_safe(int);
 int    backup_cd_safe(int);
 void   startup_data_check();
+void   alloc_world_map();
+void   alloc_capacity(); /* cd / od を phi.opt の件数で確保 (第7段階) */
 int    load_authority(int);
 int    have_authority(int,int,int,int);
 void   load_ed_o();

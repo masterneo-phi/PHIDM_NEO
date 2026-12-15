@@ -79,6 +79,8 @@ typedef int SOCKET;
 #endif
 
 #include "tcp.h"
+
+extern int opt_domain_display; /* phi.opt の domain_display=1 で 1 */
 #ifndef MAXHOSTNAMELEN		/* 誰かちゃんと定義して */
 #define MAXHOSTNAMELEN 255
 #endif
@@ -601,9 +603,7 @@ int new_connect_check(void){
   struct timeval zero_timeout;
   SOCKET fd;
   struct sockaddr_in caddr{};
-#ifdef DOMAIN_DISPLAY
   struct hostent *hst;
-#endif
   socklen_t size;
   int n;
   if (!IS_VALID_SOCKET(listen_fd)) return -1;
@@ -624,15 +624,16 @@ int new_connect_check(void){
   setup_client(n, fd, inet_ntoa(caddr.sin_addr));
   clients[n].authenticated = false;
   clients[n].authenticated_at = 0;
-#ifdef DOMAIN_DISPLAY
-  hst = gethostbyaddr((char *)&(caddr.sin_addr), sizeof(struct in_addr), AF_INET);
-  if (hst != nullptr && hst->h_name != nullptr)
-    CPYSTR(clients[n].ip_domain, hst->h_name);
-  else
+  /* domain_display=1 (phi.opt) のときだけ逆引きしてドメイン名を残す */
+  if (opt_domain_display) {
+    hst = gethostbyaddr((char *)&(caddr.sin_addr), sizeof(struct in_addr), AF_INET);
+    if (hst != nullptr && hst->h_name != nullptr)
+      CPYSTR(clients[n].ip_domain, hst->h_name);
+    else
+      CPYSTR(clients[n].ip_domain, clients[n].ip_address);
+  } else {
     CPYSTR(clients[n].ip_domain, clients[n].ip_address);
-#else
-  CPYSTR(clients[n].ip_domain, clients[n].ip_address);
-#endif
+  }
   return n;
 }
 

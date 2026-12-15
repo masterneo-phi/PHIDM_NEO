@@ -7,17 +7,17 @@
 /* moved for configure language 20001208 */
 #include "phi_dm.cnf"
 
+/* phi.opt の lang=en で 1 (英語メッセージ)。第3段階: 言語の実行時切替。
+   dm_msg.h (dm_msg_rt.h) より前で宣言しておく。 */
+extern int    opt_lang_en;
+
 #include "dm_msg.h"
 
-#ifdef NO_SKILL
-#define SKILL_VER " (No Skill)"
-#else
-#define SKILL_VER ""
-#endif
+/* " (No Skill)" の付加は実行時に phi_version() で行う (旧 SKILL_VER マクロ) */
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.5.4 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/" SKILL_VER	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.6.0 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -27,9 +27,7 @@
 
 #define VERS_SPELL_JEWEL  "05097540"
 
-#ifdef SPLITLOG
-#define TIMESTRMAX 25
-#endif
+#define TIMESTRMAX 25	/* phi_logs/%Y%m.log のバッファ長 (splitlog 実行時化で常時定義) */
 
 /* added by Qajin 20000228 */
 #define IS_CLIENT_PHIWIN(n) (cd[n].cv >= 5090152 && cd[n].cv <= 5090154)
@@ -775,7 +773,21 @@
 #define MD_FASTMOVE     0x200  /* 高速移動 (fastmove) 対応 (PHIDM NEO extension) */
 #define MD_PET          0x400  /* ペット (#ex-pet) 対応 (PHIDM NEO extension) */
 #define MD_JOB          0x800  /* 職業・性別 (#ex-job) 対応 (PHIDM NEO extension) */
-#define MD_BIG          0x1000 /* 2x2 大きさ印 'B' 対応 (PHIDM NEO extension) */
+#define MD_BIG          0x1000
+#define MD_EDGE 0x2000 /* 境界通行の申告 (#ex-switch edge=1) */
+#define MD_SCENE 0x4000 /* 幻影ビュー通知の申告 (#ex-switch scene=1) */
+
+/* 境界通行の種類 (MapData.edge_r / edge_d の下位 3 ビット) */
+#define EDGE_NONE        0
+#define EDGE_CLIFF       1 /* 崖 */
+#define EDGE_MONSTER     2 /* バリアー (対モンスター) */
+#define EDGE_INTELLIGENT 3 /* バリアー (対知的生物) */
+#define EDGE_ASTRAL      4 /* バリアー (アストラル体除く全て) */
+#define EDGE_FENCE       5 /* 柵・カウンター */
+#define EDGE_KIND_MASK   0x07
+#define EDGE_ONEWAY_FWD  0x08 /* 一方通行: +軸 (東/南) へだけ通れる */
+#define EDGE_ONEWAY_BACK 0x10 /* 一方通行: -軸 (西/北) へだけ通れる */
+#define EDGE_ONEWAY_MASK 0x18 /* 2x2 大きさ印 'B' 対応 (PHIDM NEO extension) */
 
 typedef struct md_t {
   char  *spell;     /* 呪文 */
@@ -866,27 +878,92 @@ typedef struct authority_t {
 #define MS_ALL      0xffff
 
 /* add for multi character stay in one 20000721 */
+/* MAX_CHRS_INONE は既定値。実際の件数は phi.opt の onespace=N
+   (opt_onespace) で起動時に決まる (第11段階)。元々のDMでは
+   configure.sh の onespace 入力に上限が無かった。 */
 #ifndef MAX_CHRS_INONE
 #define MAX_CHRS_INONE 2
 #endif
+extern int    opt_onespace; /* phi.opt の onespace=N (1マスに入れるキャラ数) */
 
 /* MAP info added 20000705 */
 typedef struct maps {
   unsigned short int tip;    /* 地形データ */
   unsigned char  surface;
   unsigned char  area;
+  unsigned char edge_r; /* 境界通行: 東境界 (視界コピーでは画面右) */
+  unsigned char edge_d; /* 境界通行: 南境界 (視界コピーでは画面下) */
   signed char    height;  /* 高さ -1..3 (0=通常) PHIDM NEO v1.13 */
 #ifdef AREA_SUB
   unsigned char  area_sub;
 #endif
 #if MAX_ENEMIES > 191
-  short int      chr[MAX_CHRS_INONE]; /* キャラ番号 */
+  short int     *chr; /* キャラ番号 (opt_onespace 件、第11段階) */
 #else
-  unsigned char  chr[MAX_CHRS_INONE]; /* キャラ番号 */
+  unsigned char *chr; /* キャラ番号 (opt_onespace 件、第11段階) */
 #endif
 }       MapData;
-#define UNSEE(n,y,x)    {memset(&(cd[(n)].view[(y)][(x)]),'\0',sizeof(MapData)); cd[(n)].view[(y)][(x)].tip = T_UNKNOWN;}
+/* MapData.chr の確保・クリア・コピー・比較 (第11段階)。
+   chr はポインタなので、構造体の memcpy/memset/memcmp では
+   別名化・所有権喪失・ポインタ値比較になる。視界のコピーと
+   差分判定は必ずこの関数群を通すこと。 */
+void   mapdata_ensure_chr(MapData *d);
+void   mapdata_clear(MapData *d);
+void   mapdata_copy(MapData *dst, const MapData *src);
+int    mapdata_equal(const MapData *a, const MapData *b);
+int    mapdata_view_equal(const MapData *a, const MapData *b, int cells);
+void   mapdata_view_copy(MapData *dst, const MapData *src, int cells);
+#define UNSEE(n,y,x)    {mapdata_clear(&(cd[(n)].view[(y)][(x)])); cd[(n)].view[(y)][(x)].tip = T_UNKNOWN;}
 
+
+
+/* 幻影ビュー (PHIDM NEO extension): プレイヤーの実座標を動かさず、
+ * 地図送信の視点原点だけを差し替えて、別の場所の地形と仮想
+ * アクターを見せるイベント演出。状態は保存せず、切断・死亡・
+ * ゲート転送で解除する。動作72 / :A payload v から操作する。 */
+#define SCENE_SHOW_CHR   0x01 /* 実キャラを表示 (既定は隠す) */
+#define SCENE_SHOW_OBJ   0x02 /* 実オブジェを表示 (既定は隠す) */
+#define SCENE_SHOW_ITEM  0x04 /* 床アイテム表示を表示 (既定は隠す) */
+#define SCENE_OMNI       0x08 /* 壁遮蔽なし (全知) */
+#define SCENE_SHOW_SELF  0x10 /* 自分の姿を中心に表示 */
+#define SCENE_MAX_ACTORS 16
+#define SCENE_MAX_STAMPS 64
+struct SceneActor {
+  int active;
+  int x, y, d;
+  char id[32];
+  char name[64];
+  char gname[16];
+  char path[64];   /* walk の残り経路 (N/E/S/W の列) */
+  int path_pos;
+};
+struct SceneStamp {
+  int active;
+  int x, y;
+  unsigned short tip;
+  unsigned char surface;
+  signed char height;
+};
+struct SceneView {
+  int active;
+  int cam_x, cam_y, cam_d;
+  int flags;
+  int tick;
+  int chain_bound; /* チェーン中に開始: チェーン終了で自動解除 */
+  SceneActor actors[SCENE_MAX_ACTORS];
+  SceneStamp stamps[SCENE_MAX_STAMPS];
+};
+extern SceneView scene_view[MAX_NTTYS];
+int    scene_active(int n);
+int    scene_flag(int n, int flag);
+void   scene_origin(int n, int *x, int *y, int *d);
+void   scene_adjust_cell(int n, int xx, int yy, MapData *cell);
+int    scene_actor_screen(int n, int ai, int cmr, int sp, int center,
+                          int height, int *sx, int *sy);
+void   scene_action(int n, const char *arg);
+void   scene_off(int n, int send_map);
+void   scene_clear_silent(int n);
+void   scene_tick(int n);
 
 /* for variables 20010704 */
 #ifndef GVAR_MAX
@@ -899,7 +976,7 @@ typedef struct maps {
 #define SVAR_MAX 16
 #endif
 
-extern int    generic_variable[GVAR_MAX]; /* 変数 */
+extern int   *generic_variable; /* 変数 (opt_gvars 件を起動時に確保、第9段階) */
 
 /* Character Extension data added 20000929 */
 typedef struct cd_e {
@@ -963,8 +1040,8 @@ typedef struct cd_t {
   long   vf;
   long   vf2;     /* テンキー入力リスト選択用 added by Qajin 19991203 */
   unsigned long pflag;   /* キャラ固有フラグ add 20000804 change 20010622 */
-  int    pvar[PVAR_MAX]; /* 固有変数 add 20010704 */
-  int    svar[SVAR_MAX]; /* 保存変数 add 20010704 */
+  int   *pvar; /* 固有変数 (y、opt_pvars 件を alloc_capacity() で確保、第10段階) */
+  int   *svar; /* 保存変数 (z、opt_svars 件を同上) */
   int    et;      /* 発生種 */
   int    ec;      /* 発生許可 */
   int    cv;      /* プロトコルバージョン */
@@ -1125,11 +1202,11 @@ typedef struct objects {  /* オブジェクトデータ */
   char  *id;              /* ID(識別名)         */
 }       ObjData;
 
-extern ObjData od[MAX_OBJECTS];
+extern ObjData *od; /* phi.opt の objects=N 件を起動時に確保 (第7段階) */
 #if MAX_OBJECTS > 255
-extern unsigned short dobj[MAX_Y][MAX_X];
+extern unsigned short **dobj;
 #else
-extern unsigned char dobj[MAX_Y][MAX_X];
+extern unsigned char **dobj;
 #endif
 
 extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
@@ -1139,13 +1216,58 @@ extern int    is_see_magic_effects;    /* 魔法視覚化 on/off */
 extern FILE  *sfp;
 extern char   tcp_addr[16];
 extern char   land_name[32];
-extern MapData map[MAX_Y][MAX_X];
+extern MapData **map;
+extern int    world_w;  /* 世界の実際の幅 (起動時に phi.dd から決定) */
+extern int    world_h;  /* 世界の実際の高さ */
+extern int    opt_noskill;  /* phi.opt の noskill=1 で 1 (NoSkill 動作) */
+extern int    opt_splitlog; /* phi.opt の splitlog=1 で 1 (月別ログ) */
+extern int    opt_domain_display; /* phi.opt の domain_display=1 で 1 */
+extern int    opt_oldweapon; /* phi.opt の oldweapon=1 で 1 (旧武器性能) */
+extern int    opt_c_backup; /* phi.opt の c_backup=N (既定は cnf の C_BACKUP) */
+extern int    opt_enemies; /* phi.opt の enemies=N (NPC スロット数、既定 MAX_ENEMIES) */
+extern int    opt_objects; /* phi.opt の objects=N (オブジェクト数、既定 MAX_OBJECTS) */
+extern int    opt_gflags; /* phi.opt の gflags=N (汎用フラグ数、既定 GFLAG_MAX) */
+extern int    opt_gvars; /* phi.opt の gvars=N (汎用変数数、既定 GVAR_MAX) */
+extern int    opt_pvars; /* phi.opt の pvars=N (固有変数 y の数、既定 PVAR_MAX) */
+extern int    opt_svars; /* phi.opt の svars=N (保存変数 z の数、既定 SVAR_MAX) */
+extern int    opt_onespace; /* phi.opt の onespace=N (1マスのキャラ数、既定 MAX_CHRS_INONE) */
+/* 変種定義ファイル phi.variant のパラメーター (第8段階)。
+   ファイルが無ければ通常DMの既定値。Gateway / World Mediation は
+   特殊DMのため対象外。技テーブルは variant_special_com /
+   variant_special_at (phi_attack.cpp) に読み込む。 */
+#define PHI_VARIANT_NAME_MAX 128
+#define PHI_VARIANT_COEF_NONE (-9999)
+struct PhiVariantParams {
+  char name[PHI_VARIANT_NAME_MAX]; /* バナーの改造名 (空なら無し) */
+  int dr_multiplier;        /* dr = コマンド長 x これ + 複雑度ボーナス */
+  int dr_complexity_bonus;  /* コマンドの文字が変わるたびの加算 */
+  int cross_dampen;         /* DFP/MRP 相互半減 (0/1) */
+  int dmg_denominator;      /* NoSkill ダメージ式の分母 */
+  int dmg_coef_default;     /* 係数の既定 */
+  int dmg_coef_tp[16];      /* tp (実効武器種) 別の係数、NONE=未指定 */
+  int dmg_coef_otp[16];     /* otp (元の武器種) 別の係数、NONE=未指定 */
+  int crit_add_base;        /* crit_add = base + special/div */
+  int crit_add_div;
+  int crit_special_base;    /* crit_special = base + special/div */
+  int crit_special_div;
+  int degrade_atp_num;      /* speed_degrade 武器 ATP 劣化率 分子/分母 */
+  int degrade_atp_den;
+  int degrade_er_num;       /* speed_degrade 武器 ER 劣化率 分子/分母 */
+  int degrade_er_den;
+  int tech_disable[16];     /* 武器種別の技無効化 */
+  char ae_saga[4][16];      /* Saga系属性名 (AE 20..23) */
+};
+extern PhiVariantParams variant_params;
+extern char variant_special_com[16][13][16];
+extern char variant_special_at[16][13][128];
+void variant_init_defaults(void);
+const char *phi_version();  /* バージョン文字列 (NoSkill 時は末尾に " (No Skill)") */
 extern long   tax;
 extern int    tslide;  /* 時差 */
 extern int yslide;  /* 西暦との差 */
 extern char   yname[32];  /* 暦号 */
 extern int    max_enemy;
-extern CHRData cd[MAX_NTTYS + MAX_ENEMIES];
+extern CHRData *cd; /* MAX_NTTYS + opt_enemies 件を起動時に確保 (第7段階) */
 extern int    eflag;
 
 extern int    log_op;
@@ -1224,7 +1346,7 @@ extern int    degrade_by_magic;        /* 魔法ダメージでも鎧・アク�
 #define PFLAG_MAX 32
 #define SFLAG_MAX 16
 
-extern int    generic_flag[GFLAG_MAX]; /* フラグ */
+extern int   *generic_flag; /* フラグ (opt_gflags 件を起動時に確保、第9段階) */
 
 #define DSPACE  -1
 
@@ -1241,6 +1363,12 @@ void   set_view(int);
 void   dd_char(char *, MapData, int);
 void   print_map(int, int);
 void   print_status(int);
+int edge_code_between(int sx, int sy, int ex, int ey);
+int edge_blocked_kind(int n, int sx, int sy, int ex, int ey);
+int edge_blocks_object(int sx, int sy, int ex, int ey);
+char edge_wire_char(int code, int axis);
+void edge_view_transform(MapData *cell, int xx, int yy, int cmr);
+void edge_synth_graphic(int code, int axis, const char **gname, char *dir);
 void   move_chr(int, int, int, int, int, int);
 void   set_chr(int);
 void   clear_chr(int);

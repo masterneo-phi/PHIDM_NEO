@@ -40,8 +40,8 @@ int ask_join(int n)
     int found = 0;
 
     /* chr は 1 始まりのキャラ番号で、0 は空きを表す。 */
-    for (const auto entry : front->chr) {
-        const int j = entry - 1;
+    for (int ci = 0; ci < opt_onespace; ci++) {
+        const int j = front->chr[ci] - 1;
         if (j < 0 || j >= MAX_NTTYS) {
             continue;
         }

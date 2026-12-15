@@ -12,7 +12,15 @@
 #include  <unistd.h>
 #include  <climits>
 #include  <dirent.h>
+#include  <cerrno>
+#if defined(_WIN32) || defined(__MINGW32__)
+#include  <direct.h>
+#else
+#include  <sys/stat.h>
+#include  <sys/types.h>
+#endif
 #include  <array>
+#include  <vector>
 
 #include  "tcp.h"
 #include  "phi_dm.h"
@@ -38,8 +46,8 @@
    (C++ stage 0: the C build relied on -fcommon merging the
    tentative definitions from the header.) */
 ItemData putbuf;
-int    gfbuf[GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX];
-int    gfbuf2[GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX];
+int   *gfbuf = nullptr; /* alloc_capacity() で確保 (第9段階) */
+int   *gfbuf2 = nullptr; /* alloc_capacity() で確保 (第9段階) */
 int    gfn;
 int    gfn2;
 int    match_n;
@@ -677,14 +685,17 @@ void   load_mesg(int n)
       case 3:                         /* 3 : 拡張"z" FX (PHIDM NEO extension) */
           fx_send_payload(n, msgd[i].data.mesg);
           break;
+      case 6:                         /* 6 : 拡張"v" 幻影ビュー (PHIDM NEO extension) */
+          scene_action(n, msgd[i].data.mesg);
+          break;
       case 4:                         /* 4 : 拡張"y" Yes/No選択 (PHIDM NEO extension, from MRDM) */
           if (msgd[i].data.mesg != nullptr) {
             dmprintf(n, 0, message.data(), message.size(), msgd[i].data.mesg);
             check_write(n, message.data());
           }
           check_write(n, "#list\n");
-          check_write(n, "[ 1] はい\n");
-          check_write(n, "[ 2] いいえ\n");
+          check_write(n, (char *)(opt_lang_en ? "[ 1] Yes\n" : "[ 1] はい\n"));
+          check_write(n, (char *)(opt_lang_en ? "[ 2] No\n" : "[ 2] いいえ\n"));
           check_write(n, "#end-list\n");
           cd[n].anmf = msgd[i].orgn;
           cd[n].anmt = 0;
@@ -867,7 +878,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
   int    i, cn;
   std::array<char, 256> buf;
 
-  if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+  if (*x < 0 || *x >= world_w || *y < 0 || *y >= world_h) {
     snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
       ,*x, *y, authority, name, ip);
     log_print(buf.data());
@@ -895,7 +906,7 @@ int    shift_gate(int *x, int *y, int authority, char *name, char *ip)
       *x = gatedata[cn][1].di;  /* 指定座標にシフト */
     if (gatedata[cn][2].di != 0)
       *y = gatedata[cn][2].di;  /* 指定座標にシフト */
-    if (*x < 0 || *x >= MAX_X || *y < 0 || *y >= MAX_Y) {
+    if (*x < 0 || *x >= world_w || *y < 0 || *y >= world_h) {
       snprintf(buf.data(), buf.size(),"shift-err: (%d,%d) %d [%s](%s)"
         ,*x, *y, authority, name, ip);
       log_print(buf.data());
@@ -1092,8 +1103,31 @@ int  init_cd(int n)
     int **p;
 
     p = cd[n].skill;
+    int *pv = cd[n].pvar; /* y/z 配列は所有権を保ち中身だけ消す (第10段階) */
+    int *sv = cd[n].svar;
+#if MAX_ENEMIES > 191
+    short int *viewbk[5][5]; /* view の chr 配列も同様 (第11段階) */
+#else
+    unsigned char *viewbk[5][5];
+#endif
+    for (int vy = 0; vy < 5; vy++)
+      for (int vx = 0; vx < 5; vx++)
+        viewbk[vy][vx] = cd[n].view[vy][vx].chr;
     std::memset(&(cd[n]),'\0',sizeof(cd[n]));
     cd[n].skill = p;
+    cd[n].pvar = pv;
+    cd[n].svar = sv;
+    for (int vy = 0; vy < 5; vy++)
+      for (int vx = 0; vx < 5; vx++) {
+        cd[n].view[vy][vx].chr = viewbk[vy][vx];
+        if (viewbk[vy][vx] != nullptr)
+          std::memset(viewbk[vy][vx], 0,
+                      sizeof(viewbk[vy][vx][0]) * opt_onespace);
+      }
+    if (pv != nullptr)
+      std::memset(pv, 0, sizeof(int) * opt_pvars);
+    if (sv != nullptr)
+      std::memset(sv, 0, sizeof(int) * opt_svars);
 
       cd[n].formatA = nullptr;
       cd[n].by = cd[n].bx = -1;
@@ -1232,7 +1266,7 @@ int    load_cd(int n, int fl)
         cd[n].formatA = findstr(cd[n].adr);
         cd[n].adr[0] = '\0';
       }
-      if (cd[n].x < 1 || cd[n].x >= MAX_X - 1 || cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
+      if (cd[n].x < 1 || cd[n].x >= world_w - 1 || cd[n].y < 1 || cd[n].y >= world_h - 1)
   cd[n].x = cd[n].y = 1;
       cd[n].by = cd[n].bx = -1;
       cd[n].ix = cd[n].x;
@@ -1622,7 +1656,7 @@ int    backup_cd(int n)
   }
   CPYSTR(buf, ".\n");
   fputs(buf, wfp);
-  for (i = 1; i < C_BACKUP; i++) {
+  for (i = 1; i < opt_c_backup; i++) {
     if (efgets(buf, 255, rfp) == nullptr)
       break;
     if (*buf != ':')
@@ -1735,7 +1769,7 @@ int    get_cd(int n, char *data, char *ip)
         cd[n].adr[0] = '\0';
     }
     cd[n].str[0] = '\0';
-    if (cd[n].x < 1 || cd[n].x >= MAX_X - 1 || cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
+    if (cd[n].x < 1 || cd[n].x >= world_w - 1 || cd[n].y < 1 || cd[n].y >= world_h - 1)
       cd[n].x = cd[n].y = 1;
     cd[n].by = cd[n].bx = -1;
     cd[n].ix = cd[n].x;
@@ -1897,7 +1931,30 @@ void   put_cd(int n, int m, char *p)
   int    i, j;
   CHRExData *chrex;
 
+  int *pv0 = cd[0].pvar; /* cd[0] 自身の y/z 配列を守る (第10段階) */
+  int *sv0 = cd[0].svar;
+#if MAX_ENEMIES > 191
+  short int *view0[5][5]; /* cd[0] 自身の view chr 配列も守る (第11段階) */
+#else
+  unsigned char *view0[5][5];
+#endif
+  for (int vy = 0; vy < 5; vy++)
+    for (int vx = 0; vx < 5; vx++)
+      view0[vy][vx] = cd[0].view[vy][vx].chr;
   std::memcpy(&cd[0], &cd[n], sizeof (CHRData));
+  cd[0].pvar = pv0;
+  cd[0].svar = sv0;
+  for (int vy = 0; vy < 5; vy++)
+    for (int vx = 0; vx < 5; vx++) {
+      cd[0].view[vy][vx].chr = view0[vy][vx];
+      if (view0[vy][vx] != nullptr && cd[n].view[vy][vx].chr != nullptr)
+        std::memcpy(view0[vy][vx], cd[n].view[vy][vx].chr,
+                    sizeof(view0[vy][vx][0]) * opt_onespace);
+    }
+  if (pv0 != nullptr && cd[n].pvar != nullptr)
+    std::memcpy(pv0, cd[n].pvar, sizeof(int) * opt_pvars);
+  if (sv0 != nullptr && cd[n].svar != nullptr)
+    std::memcpy(sv0, cd[n].svar, sizeof(int) * opt_svars);
   cd[0].fd = -1;
   cd[0].vf = 0;
   cd[0].st = 0;
@@ -1983,7 +2040,7 @@ int    load_sav(int n)
   if (!flagsave)
     return (1);
   cd[n].pflag = 0;
-  for (i=0;i<SVAR_MAX;i++)
+  for (i=0;i<opt_svars;i++)
     cd[n].svar[i] = 0;
 #ifndef EPHI_FastBind_CD_NUM
     if ((fp = efopen(savfile, "rb")) == nullptr)
@@ -2035,7 +2092,7 @@ int    load_sav(int n)
   case 'V':
     SKIP_SPACE(p);
     i = hexadecimal_load_arbitrarily(&p);
-    if (i >= 0 && i < SVAR_MAX) {
+    if (i >= 0 && i < opt_svars) {
         /* 保存側は %i で負値も書くが decimal_load_arbitrarily は
            符号を読めず -1 になるため、符号をここで処理する (c-bugs 4-12) */
         int sgn = 1, v;
@@ -2151,8 +2208,8 @@ int    save_sav(int n)
   break;
     }
   }
-  for(i=0;i<SVAR_MAX && !(cd[n].svar[i]);i++);
-  if (((cd[n].pflag) & 0xffff0000) || i < SVAR_MAX) {
+  for(i=0;i<opt_svars && !(cd[n].svar[i]);i++);
+  if (((cd[n].pflag) & 0xffff0000) || i < opt_svars) {
     snprintf(buf, sizeof(buf),":%.15s\n",cd[n].uid);
     fputs(buf, wfp);
 
@@ -2167,7 +2224,7 @@ int    save_sav(int n)
         fputs(buf, wfp);
     }
 
-    for(i=0;i<SVAR_MAX;i++) {
+    for(i=0;i<opt_svars;i++) {
         if (cd[n].svar[i]) {
             snprintf(buf, sizeof(buf),":V %x %i\n",i,cd[n].svar[i]);
             fputs(buf, wfp);
@@ -2493,7 +2550,7 @@ void   load_ed_o()
     ed_o[en].cooldown = 50;     /* 怒りが収まる割合 */
     ed_o[en].big = 0;   /* 2x2 の大きな敵ではない */
     ed_o[en].fdn = -1;     /* フラグを操作する発生・消滅数 */
-    ed_o[en].fbn = MAX_NTTYS + MAX_ENEMIES;
+    ed_o[en].fbn = MAX_NTTYS + opt_enemies;
     ed_o[en].fdead = ed_o[en].fborn = -1; /* 操作するフラグNo */
 
     i = 0;
@@ -2705,7 +2762,7 @@ void   load_ed_o()
       /* 定数モードの場合、出現する可能性のある全ての NPC を */
       /* 予め cd に割り振る。                              */
       for (i = 0; i < ed_o[en].nm; i++) { /* 発生条件のセット */
-  if (enmax >= MAX_ENEMIES + MAX_NTTYS)
+  if (enmax >= opt_enemies + MAX_NTTYS)
     break;
   cd[enmax].et = en;
   cd[enmax].wt = (fsps(80, ed_o[en].apt, 900000) >> 1);
@@ -2754,7 +2811,7 @@ static int big_spawn_ok(int x, int y)
   for (i = 0; i < 4; i++) {
     xx = x + BIG_OFF[i][0];
     yy = y + BIG_OFF[i][1];
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       return (0);
     if (map[yy][xx].tip & (wall_for_beast | T_EWALL))
       return (0);
@@ -2762,7 +2819,7 @@ static int big_spawn_ok(int x, int y)
       return (0);
     /* 体が重なるため、4マスとも誰もいないこと (通常の敵と違い、
        空きスロットがあるだけでは不十分) */
-    for (j = 0; j < MAX_CHRS_INONE; j++)
+    for (j = 0; j < opt_onespace; j++)
       if (map[yy][xx].chr[j])
         return (0);
   }
@@ -2844,25 +2901,25 @@ void   load_ed(int n)
   for (i = 0; i < 100; i++) { /* 発生位置の決定 */
     cd[n].x = frand(cd[n].d * 2 + 1) - cd[n].d + cd[n].ix;
     cd[n].y = frand(cd[n].d * 2 + 1) - cd[n].d + cd[n].iy;
-    if (cd[n].x >= 1 && cd[n].x < MAX_X - 1
-  && cd[n].y >= 1 && cd[n].y < MAX_Y - 1
+    if (cd[n].x >= 1 && cd[n].x < world_w - 1
+  && cd[n].y >= 1 && cd[n].y < world_h - 1
   && !(map[cd[n].y][cd[n].x].tip & (wall_for_beast | T_EWALL)) /* change for cureature barrier 20000621 */
   && (map[cd[n].y][cd[n].x].tip & TMASK) != T_BOX
   && (!chr_big(n) || big_spawn_ok(cd[n].x, cd[n].y))) {
     /* change for variable multi characters in one space 20000721 */
-      for (j = 0; j < MAX_CHRS_INONE; j++)
+      for (j = 0; j < opt_onespace; j++)
         if (!(map[cd[n].y][cd[n].x].chr[j]))
           break;
-      if (j >= MAX_CHRS_INONE)
+      if (j >= opt_onespace)
         continue;
       /* 2x2 の大きな敵の体の上には発生しない (体が重なるため。
          空きスロットの有無とは別に、占有者が大きな敵なら不可) */
-      for (j = 0; j < MAX_CHRS_INONE; j++) {
+      for (j = 0; j < opt_onespace; j++) {
         int occ = map[cd[n].y][cd[n].x].chr[j] - 1;
         if (occ >= 0 && chr_big(occ))
           break;
       }
-      if (j >= MAX_CHRS_INONE)
+      if (j >= opt_onespace)
         break;
     }
   }
@@ -2995,9 +3052,9 @@ void   load_ed(int n)
       cd[n].party = 0;
   }
   cd[n].pflag = 0; /* add for personal flag 20000804 */
-  for(i=0;i<PVAR_MAX;i++)
+  for(i=0;i<opt_pvars;i++)
     cd[n].pvar[i]=0;
-  for(i=0;i<SVAR_MAX;i++)
+  for(i=0;i<opt_svars;i++)
     cd[n].svar[i]=0;
   cd[n].formatA = nullptr;
   cd[n].extension = nullptr;
@@ -3077,7 +3134,7 @@ void   load_id()
       gp = 0;
     }
     load_item(&id, p);
-    if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1) {
+    if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1) {
       /* 罠 保存 20010226 */
       map[y][x].tip |= (buf[1] == 'T'? T_TRAP : T_ITEM);
       additem(x, y, &id, (buf[1] == 'T' ? -1 : gp));
@@ -3133,8 +3190,8 @@ int    savef_id()
     log_print("DM> Can not write item data file [phi.id].\n");
     return (-1);
   }
-  for (x = 0; x < MAX_X; x++) {
-    for (y = 0; y < MAX_Y; y++) {
+  for (x = 0; x < world_w; x++) {
+    for (y = 0; y < world_h; y++) {
       ip = nullptr;
       for (;;) {
   ip = finditem(x, y, ip);
@@ -3336,6 +3393,31 @@ static int grid_max_line_cells(const char *fnm, int rowchars)
   return (maxc);
 }
 
+/* グリッド形式ファイルの、先頭から続くグリッド行の行数
+   (1 行が rowchars バイトの行が続く間) を返す。なければ -1。 */
+static int grid_row_count(const char *fnm, int rowchars)
+{
+  FILE *fp;
+  std::array<char, 8194> line;
+  long len;
+  int n;
+
+  fp = std::fopen(fnm, "rb");
+  if (fp == nullptr)
+    return (-1);
+  n = 0;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    len = (long) std::strlen(line.data());
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+      len--;
+    if (len != rowchars)
+      break;
+    n++;
+  }
+  std::fclose(fp);
+  return (n);
+}
+
 /* 既存ファイルが書き込み可能かを、追記オープンで確かめる
    (内容は変えない)。ファイルが無ければ 0 (問題なし) を返す。 */
 static int file_not_writable(const char *fnm)
@@ -3419,6 +3501,481 @@ static int count_ed_blocks()
   return (n);
 }
 
+/* 世界フォルダの phi.opt (キー=値テキスト) を読む。ファイルが無ければ
+   全て既定。将来キーを足せるよう、未知のキーは無視する。データの
+   読み込みより前に呼ぶこと。 */
+static void load_phi_opt()
+{
+  FILE *fp;
+  std::array<char, 256> line;
+  char *eq, *p, *end;
+
+  fp = std::fopen("phi.opt", "rb");
+  if (fp == nullptr)
+    return;
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    char *key = line.data();
+    while (*key == ' ' || *key == '\t')
+      key++;
+    if (*key == '#')
+      continue;
+    eq = std::strchr(key, '=');
+    if (eq == nullptr)
+      continue;
+    end = eq;
+    while (end > key && (end[-1] == ' ' || end[-1] == '\t'))
+      end--;
+    *end = '\0';
+    p = eq + 1;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    end = p + std::strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' ||
+                        end[-1] == '\r' || end[-1] == '\n'))
+      *--end = '\0';
+    if (!std::strcmp(key, "noskill"))
+      opt_noskill = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "lang"))
+      /* lang=en だけ英語。それ以外 (jp・無効値) は日本語へ戻す。 */
+      opt_lang_en = (!std::strcmp(p, "en"));
+    if (!std::strcmp(key, "splitlog"))
+      opt_splitlog = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "domain_display"))
+      opt_domain_display = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "oldweapon"))
+      opt_oldweapon = (std::atoi(p) != 0);
+    if (!std::strcmp(key, "enemies")) {
+      /* NPC スロット数。MapData.chr が short のため、キャラ番号
+         MAX_NTTYS+enemies-1 が 32767 を超えない 32704 が上限
+         (configure.sh の上限と同じ)。下限は 16。 */
+      opt_enemies = std::atoi(p);
+      if (opt_enemies < 16)
+        opt_enemies = 16;
+      if (opt_enemies > 32704)
+        opt_enemies = 32704;
+    }
+    if (!std::strcmp(key, "objects")) {
+      /* オブジェクト数。dobj が unsigned short で番号+1 を持つため
+         65535 が上限。下限は 16。 */
+      opt_objects = std::atoi(p);
+      if (opt_objects < 16)
+        opt_objects = 16;
+      if (opt_objects > 65535)
+        opt_objects = 65535;
+    }
+    if (!std::strcmp(key, "gflags")) {
+      /* 汎用フラグ数。0x1000 ビルド前提の世界 (グラン塔等) では
+         フラグ番号が 0x100 以上になるため広げられるようにする。
+         enemies/objects と同じく下限 16、上限 65535。
+         汎用フラグは永続化されないので、広げても既存データの
+         解釈は変わらない。 */
+      opt_gflags = std::atoi(p);
+      if (opt_gflags < 16)
+        opt_gflags = 16;
+      if (opt_gflags > 65535)
+        opt_gflags = 65535;
+    }
+    if (!std::strcmp(key, "gvars")) {
+      /* 汎用変数数 (x 変数)。同上。下限 16、上限 65535。
+         汎用変数も永続化されない (保存されるのは z と個人
+         フラグだけ)。y/z は pvars/svars (第10段階)。 */
+      opt_gvars = std::atoi(p);
+      if (opt_gvars < 16)
+        opt_gvars = 16;
+      if (opt_gvars > 65535)
+        opt_gvars = 65535;
+    }
+    if (!std::strcmp(key, "pvars")) {
+      /* 固有変数数 (y 変数)。元々のDMでは configure.sh の
+         PVAR_MAX 入力に上限が無く任意に拡張できたため、
+         gflags/gvars と同じく下限 16、上限 65535。
+         キャラごとに確保するので、大きくするとメモリが増える
+         (1キャラあたり (pvars+svars)*4 バイト)。 */
+      opt_pvars = std::atoi(p);
+      if (opt_pvars < 16)
+        opt_pvars = 16;
+      if (opt_pvars > 65535)
+        opt_pvars = 65535;
+    }
+    if (!std::strcmp(key, "svars")) {
+      /* 保存変数数 (z 変数)。同上。phi.sav の :V 添字範囲も
+         これに従う。広げた分は旧サイズのビルドへ戻すと
+         読み捨てられ、保存し直すと消える。 */
+      opt_svars = std::atoi(p);
+      if (opt_svars < 16)
+        opt_svars = 16;
+      if (opt_svars > 65535)
+        opt_svars = 65535;
+    }
+    if (!std::strcmp(key, "onespace")) {
+      /* 1マスに入れるキャラ数。元々のDMでは configure.sh の
+         onespace 入力に上限が無く任意に拡張できたため、
+         下限 1、上限 65535。マップ全セルと視界ごとに
+         onespace*2 バイト確保するので、大きくすると
+         メモリが増える (512x512 世界で onespace=2 なら約1MB)。 */
+      opt_onespace = std::atoi(p);
+      if (opt_onespace < 1)
+        opt_onespace = 1;
+      if (opt_onespace > 65535)
+        opt_onespace = 65535;
+    }
+    if (!std::strcmp(key, "c_backup")) {
+      /* キャラバックアップ保持数。1 (自分だけ) 〜1024 に丸める。 */
+      opt_c_backup = std::atoi(p);
+      if (opt_c_backup < 1)
+        opt_c_backup = 1;
+      if (opt_c_backup > 1024)
+        opt_c_backup = 1024;
+    }
+  }
+  std::fclose(fp);
+  if (opt_splitlog) {
+    /* 月別ログの置き場を用意する。無いと fopen が失敗してログが
+       無言で消えるため、起動時に作る (makeopts.sh の mkdir 相当)。 */
+#if defined(_WIN32) || defined(__MINGW32__)
+    if (_mkdir("phi_logs") != 0 && errno != EEXIST)
+#else
+    if (mkdir("phi_logs", 0700) != 0 && errno != EEXIST)
+#endif
+      std::fprintf(stderr,
+        "Warning: cannot create phi_logs directory; split logs will be lost.\n");
+  }
+  if (opt_noskill)
+    log_print((char *) "phi.opt: noskill=1 (No Skill mode)");
+  if (opt_lang_en)
+    log_print((char *) "phi.opt: lang=en (English messages)");
+  if (opt_splitlog)
+    log_print((char *) "phi.opt: splitlog=1 (monthly log files)");
+  if (opt_domain_display)
+    log_print((char *) "phi.opt: domain_display=1 (domain names in log)");
+  if (opt_oldweapon)
+    log_print((char *) "phi.opt: oldweapon=1 (old weapon properties)");
+  if (opt_enemies != MAX_ENEMIES) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: enemies=%d (NPC slots)", opt_enemies);
+    log_print(msg.data());
+  }
+  if (opt_objects != MAX_OBJECTS) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: objects=%d (object slots)", opt_objects);
+    log_print(msg.data());
+  }
+  if (opt_gflags != GFLAG_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: gflags=%d (generic flags)", opt_gflags);
+    log_print(msg.data());
+  }
+  if (opt_gvars != GVAR_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: gvars=%d (generic variables)", opt_gvars);
+    log_print(msg.data());
+  }
+  if (opt_pvars != PVAR_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: pvars=%d (private variables)", opt_pvars);
+    log_print(msg.data());
+  }
+  if (opt_svars != SVAR_MAX) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: svars=%d (saved variables)", opt_svars);
+    log_print(msg.data());
+  }
+  if (opt_onespace != MAX_CHRS_INONE) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: onespace=%d (characters in one space)", opt_onespace);
+    log_print(msg.data());
+  }
+  if (opt_c_backup != C_BACKUP) {
+    std::array<char, 128> msg;
+    snprintf(msg.data(), msg.size(),
+      "phi.opt: c_backup=%d (character backups kept)", opt_c_backup);
+    log_print(msg.data());
+  }
+}
+
+
+/* 変種定義ファイル phi.variant を読む (第8段階)。
+   改造名・技テーブル・数値パラメーターの「定義」で、ファイルが
+   無ければ通常DMの既定値のまま。部分定義では書かれていない項目は
+   既定値。不正な行・値は警告ログを出して既定値で続行する。
+   書式:
+     name=<改造名 (色タグ可、上限127バイト)>
+     dr_multiplier / dr_complexity_bonus / cross_dampen
+     dmg_denominator / dmg_coef_default
+     dmg_coef_tp_<武器種> / dmg_coef_otp_<武器種>  (値 none で未指定に戻す)
+     crit_add_base / crit_add_div / crit_special_base / crit_special_div
+     degrade_atp=<分子>/<分母> / degrade_er=<分子>/<分母>
+     tech_disable=<武器種,武器種,...>
+     ae_saga1..4=<属性名 (上限15バイト)>
+     [techniques]       武器種: コマンド | コマンド | ... (最大13件、各15バイト)
+     [technique_names]  武器種: 技名 | 技名 | ... (最大13件、各127バイト)
+   武器種名: fist sword blade stinger spear axe hammer whip fang
+             wide around w11 w12 w13 w14 w15 (番号 0..15 でも可) */
+static const char *variant_weapon_names[16] = {
+  "fist", "sword", "blade", "stinger", "spear", "axe", "hammer",
+  "whip", "fang", "wide", "around", "w11", "w12", "w13", "w14", "w15"
+};
+
+static void variant_warn(int lineno, const char *what)
+{
+  std::array<char, 256> msg;
+  snprintf(msg.data(), msg.size(),
+           "phi.variant: warning: line %d: %s (ignored, default kept)",
+           lineno, what);
+  log_print(msg.data());
+}
+
+static char *variant_trim(char *p)
+{
+  char *end;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  end = p + std::strlen(p);
+  while (end > p && (end[-1] == ' ' || end[-1] == '\t'
+                     || end[-1] == '\r' || end[-1] == '\n'))
+    *--end = '\0';
+  return (p);
+}
+
+static int variant_weapon_index(const char *name)
+{
+  int i;
+  char *end;
+  long v;
+  for (i = 0; i < 16; i++)
+    if (!std::strcmp(name, variant_weapon_names[i]))
+      return (i);
+  v = std::strtol(name, &end, 10);
+  if (end != name && *end == '\0' && v >= 0 && v < 16)
+    return ((int) v);
+  return (-1);
+}
+
+/* 整数値を読む。成功したら *out に入れて 1、失敗は 0。 */
+static int variant_parse_int(const char *p, int lo, int hi, int *out)
+{
+  char *end;
+  long v = std::strtol(p, &end, 10);
+  if (end == p || *end != '\0' || v < lo || v > hi)
+    return (0);
+  *out = (int) v;
+  return (1);
+}
+
+static void load_phi_variant()
+{
+  FILE *fp;
+  std::array<char, 1024> line;
+  int lineno = 0;
+  int section = 0; /* 0=params, 1=techniques, 2=technique_names */
+
+  fp = std::fopen("phi.variant", "rb");
+  if (fp == nullptr)
+    return; /* 無ければ通常DMの既定 */
+  while (std::fgets(line.data(), (int) line.size(), fp) != nullptr) {
+    char *p = variant_trim(line.data());
+    char *eq, *key, *val;
+    lineno++;
+    if (*p == '\0' || *p == '#')
+      continue;
+    if (*p == '[') {
+      if (!std::strcmp(p, "[techniques]"))
+        section = 1;
+      else if (!std::strcmp(p, "[technique_names]"))
+        section = 2;
+      else if (!std::strcmp(p, "[params]"))
+        section = 0;
+      else
+        variant_warn(lineno, "unknown section");
+      continue;
+    }
+    if (section != 0) {
+      /* 技テーブル行: 武器種: 項目 | 項目 | ... */
+      char *colon = std::strchr(p, ':');
+      int wi, idx;
+      char *rest, *tok;
+      if (colon == nullptr) {
+        variant_warn(lineno, "table row without ':'");
+        continue;
+      }
+      *colon = '\0';
+      wi = variant_weapon_index(variant_trim(p));
+      if (wi < 0) {
+        variant_warn(lineno, "unknown weapon type in table row");
+        continue;
+      }
+      rest = colon + 1;
+      idx = 0;
+      /* 行全体を上書きする: 書かれていない後半は空欄になる */
+      {
+        int j;
+        for (j = 0; j < 13; j++) {
+          if (section == 1)
+            variant_special_com[wi][j][0] = '\0';
+          else
+            variant_special_at[wi][j][0] = '\0';
+        }
+      }
+      for (tok = std::strtok(rest, "|"); tok != nullptr;
+           tok = std::strtok(nullptr, "|")) {
+        char *entry = variant_trim(tok);
+        if (idx >= 13) {
+          variant_warn(lineno, "too many table entries (max 13)");
+          break;
+        }
+        if (section == 1) {
+          if ((int) std::strlen(entry)
+              >= (int) sizeof(variant_special_com[wi][idx]))
+            variant_warn(lineno, "technique command too long (max 15 bytes)");
+          snprintf(variant_special_com[wi][idx],
+                   sizeof(variant_special_com[wi][idx]), "%s", entry);
+        } else {
+          if ((int) std::strlen(entry)
+              >= (int) sizeof(variant_special_at[wi][idx]))
+            variant_warn(lineno, "technique name too long (max 127 bytes)");
+          snprintf(variant_special_at[wi][idx],
+                   sizeof(variant_special_at[wi][idx]), "%s", entry);
+        }
+        idx++;
+      }
+      continue;
+    }
+    eq = std::strchr(p, '=');
+    if (eq == nullptr) {
+      variant_warn(lineno, "line without '='");
+      continue;
+    }
+    *eq = '\0';
+    key = variant_trim(p);
+    val = variant_trim(eq + 1);
+    if (!std::strcmp(key, "name")) {
+      if ((int) std::strlen(val) >= PHI_VARIANT_NAME_MAX)
+        variant_warn(lineno, "name too long (max 127 bytes)");
+      snprintf(variant_params.name, sizeof(variant_params.name),
+               "%s", val);
+    } else if (!std::strcmp(key, "dr_multiplier")) {
+      if (!variant_parse_int(val, 0, 1000,
+                             &variant_params.dr_multiplier))
+        variant_warn(lineno, "bad dr_multiplier");
+    } else if (!std::strcmp(key, "dr_complexity_bonus")) {
+      if (!variant_parse_int(val, 0, 1000,
+                             &variant_params.dr_complexity_bonus))
+        variant_warn(lineno, "bad dr_complexity_bonus");
+    } else if (!std::strcmp(key, "cross_dampen")) {
+      int v;
+      if (!variant_parse_int(val, 0, 1, &v))
+        variant_warn(lineno, "bad cross_dampen");
+      else
+        variant_params.cross_dampen = v;
+    } else if (!std::strcmp(key, "dmg_denominator")) {
+      if (!variant_parse_int(val, 1, 100000,
+                             &variant_params.dmg_denominator))
+        variant_warn(lineno, "bad dmg_denominator");
+    } else if (!std::strcmp(key, "dmg_coef_default")) {
+      if (!variant_parse_int(val, -100, 1000,
+                             &variant_params.dmg_coef_default))
+        variant_warn(lineno, "bad dmg_coef_default");
+    } else if (!std::strncmp(key, "dmg_coef_tp_", 12)
+               || !std::strncmp(key, "dmg_coef_otp_", 13)) {
+      int is_tp = !std::strncmp(key, "dmg_coef_tp_", 12);
+      int wi = variant_weapon_index(key + (is_tp ? 12 : 13));
+      int *slot;
+      if (wi < 0) {
+        variant_warn(lineno, "unknown weapon type in dmg_coef key");
+        continue;
+      }
+      slot = is_tp ? &variant_params.dmg_coef_tp[wi]
+                   : &variant_params.dmg_coef_otp[wi];
+      if (!std::strcmp(val, "none"))
+        *slot = PHI_VARIANT_COEF_NONE;
+      else if (!variant_parse_int(val, -100, 1000, slot))
+        variant_warn(lineno, "bad dmg_coef value");
+    } else if (!std::strcmp(key, "crit_add_base")) {
+      if (!variant_parse_int(val, -1000, 1000,
+                             &variant_params.crit_add_base))
+        variant_warn(lineno, "bad crit_add_base");
+    } else if (!std::strcmp(key, "crit_add_div")) {
+      if (!variant_parse_int(val, 1, 1000,
+                             &variant_params.crit_add_div))
+        variant_warn(lineno, "bad crit_add_div");
+    } else if (!std::strcmp(key, "crit_special_base")) {
+      if (!variant_parse_int(val, -1000, 1000,
+                             &variant_params.crit_special_base))
+        variant_warn(lineno, "bad crit_special_base");
+    } else if (!std::strcmp(key, "crit_special_div")) {
+      if (!variant_parse_int(val, 1, 1000,
+                             &variant_params.crit_special_div))
+        variant_warn(lineno, "bad crit_special_div");
+    } else if (!std::strcmp(key, "degrade_atp")
+               || !std::strcmp(key, "degrade_er")) {
+      int is_atp = !std::strcmp(key, "degrade_atp");
+      char *slash = std::strchr(val, '/');
+      int num, den;
+      if (slash == nullptr) {
+        variant_warn(lineno, "degrade rate must be num/den");
+        continue;
+      }
+      *slash = '\0';
+      if (!variant_parse_int(variant_trim(val), 0, 1000, &num)
+          || !variant_parse_int(variant_trim(slash + 1), 1, 1000, &den)) {
+        variant_warn(lineno, "bad degrade rate");
+        continue;
+      }
+      if (is_atp) {
+        variant_params.degrade_atp_num = num;
+        variant_params.degrade_atp_den = den;
+      } else {
+        variant_params.degrade_er_num = num;
+        variant_params.degrade_er_den = den;
+      }
+    } else if (!std::strcmp(key, "tech_disable")) {
+      int i;
+      char *tok;
+      for (i = 0; i < 16; i++)
+        variant_params.tech_disable[i] = 0;
+      if (*val != '\0') {
+        for (tok = std::strtok(val, ","); tok != nullptr;
+             tok = std::strtok(nullptr, ",")) {
+          int wi = variant_weapon_index(variant_trim(tok));
+          if (wi < 0)
+            variant_warn(lineno, "unknown weapon type in tech_disable");
+          else
+            variant_params.tech_disable[wi] = 1;
+        }
+      }
+    } else if (!std::strncmp(key, "ae_saga", 7)
+               && key[7] >= '1' && key[7] <= '4' && key[8] == '\0') {
+      int idx = key[7] - '1';
+      if ((int) std::strlen(val)
+          >= (int) sizeof(variant_params.ae_saga[idx]))
+        variant_warn(lineno, "ae_saga name too long (max 15 bytes)");
+      snprintf(variant_params.ae_saga[idx],
+               sizeof(variant_params.ae_saga[idx]), "%s", val);
+    } else {
+      variant_warn(lineno, "unknown key");
+    }
+  }
+  std::fclose(fp);
+  {
+    std::array<char, 512> msg;
+    snprintf(msg.data(), msg.size(),
+             "phi.variant: loaded name=%s dr_multiplier=%d "
+             "dr_complexity_bonus=%d cross_dampen=%d",
+             variant_params.name[0] ? variant_params.name : "(none)",
+             variant_params.dr_multiplier,
+             variant_params.dr_complexity_bonus,
+             variant_params.cross_dampen);
+    log_print(msg.data());
+  }
+}
+
 /* 起動時に一度だけ呼ぶ。サイズ違いの DM で地形データを壊したり、
    書き込みできないデータのまま起動して保存の段で止まったり
    しないように、データを読み込む前に確かめる。 */
@@ -3432,20 +3989,37 @@ void startup_data_check()
     "phi.sd", "phi.od", "phi.id", "phi.qst", "phi.pet"
   };
 
-  /* サイズ照合。phi.dd は保存で書き戻されるため、先頭行の幅が
-     ビルドの MAX_X と一致しなければ止める (幅の狭いファイルも、
-     広い側のセルにゴミが入ったまま保存されて壊れる)。 */
+  /* 世界のオプション (phi.opt) を、データの読み込みより前に読む */
+  load_phi_opt();
+  variant_init_defaults();
+  load_phi_variant();
+
+  /* 世界の大きさの決定 (サイズフリー化試作)。phi.dd の先頭行の
+     幅とグリッド行数から world_w / world_h を決める。確保上限
+     (MAX_X / MAX_Y) を超える大きさの世界は、データを守るため
+     止める。phi.dd が無い新規世界では既定の 256x256 になる。 */
   c = grid_first_line_cells("phi.dd", 2);
-  if (c >= 0 && c != MAX_X) {
+  if (c == -2) {
+    data_check_stop("phi.dd has an irregular first line length.");
+  } else if (c > MAX_X) {
     snprintf(msg.data(), msg.size(),
-      "phi.dd width mismatch: file is %d cells wide but this DM is built for MAX_X=%d.",
+      "phi.dd width exceeds the capacity of this DM: file is %d cells wide but MAX_X=%d.",
       c, MAX_X);
     data_check_stop(msg.data());
-  } else if (c == -2) {
-    data_check_stop("phi.dd has an irregular first line length.");
+  } else if (c > 0) {
+    world_w = c;
+    n = grid_row_count("phi.dd", world_w * 2);
+    if (n > MAX_Y) {
+      snprintf(msg.data(), msg.size(),
+        "phi.dd height exceeds the capacity of this DM: file has %d rows but MAX_Y=%d.",
+        n, MAX_Y);
+      data_check_stop(msg.data());
+    } else if (n > 0) {
+      world_h = n;
+    }
   }
   /* phi.fd は行の不足や短い行を読み込み側が許容し、書き戻されも
-     しないので、ビルドの行幅より長い行がある場合だけ止める */
+     しないので、確保上限より長い行がある場合だけ止める */
   c = grid_max_line_cells("phi.fd",
 #ifdef AREA_SUB
       3);
@@ -3454,7 +4028,7 @@ void startup_data_check()
 #endif
   if (c > MAX_X) {
     snprintf(msg.data(), msg.size(),
-      "phi.fd width mismatch: file has %d cells wide lines but this DM is built for MAX_X=%d.",
+      "phi.fd width exceeds the capacity of this DM: file has %d cells wide lines but MAX_X=%d.",
       c, MAX_X);
     data_check_stop(msg.data());
   } else if (c == -2) {
@@ -3463,10 +4037,10 @@ void startup_data_check()
   /* phi.ddx は起動時には読まれない (拡張コマンドで適用される) ので、
      幅が合わない場合は警告だけにする */
   c = grid_first_line_cells("phi.ddx", 2);
-  if ((c >= 0 && c != MAX_X) || c == -2) {
+  if ((c >= 0 && c != world_w) || c == -2) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.ddx width mismatch: file does not match MAX_X=%d of this DM.",
-      MAX_X);
+      "Warning: phi.ddx width mismatch: file does not match the world width %d of this DM.",
+      world_w);
     data_check_warn(msg.data());
   }
 
@@ -3489,17 +4063,17 @@ void startup_data_check()
 
   /* 上限超えの警告 (起動は止めない) */
   n = count_od_lines();
-  if (n > MAX_OBJECTS) {
+  if (n > opt_objects) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.od has %d :O lines but MAX_OBJECTS is %d. Excess objects are not loaded.",
-      n, MAX_OBJECTS);
+      "Warning: phi.od has %d :O lines but objects is %d. Excess objects are not loaded.",
+      n, opt_objects);
     data_check_warn(msg.data());
   }
   n = count_ed_blocks();
-  if (n > MAX_ENEMIES) {
+  if (n > opt_enemies) {
     snprintf(msg.data(), msg.size(),
-      "Warning: phi.ed has %d enemy types but MAX_ENEMIES is %d. Excess types are excluded from some spawn processing.",
-      n, MAX_ENEMIES);
+      "Warning: phi.ed has %d enemy types but enemies is %d. Excess types are excluded from some spawn processing.",
+      n, opt_enemies);
     data_check_warn(msg.data());
   }
 }
@@ -3570,8 +4144,8 @@ void   load_fd()
   for (i = 0; i < 256; i++) {
     ary[i] = 0;
   }
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
         map[y][x].area = 0;
 #ifdef AREA_SUB
         map[y][x].area_sub = 0;
@@ -3580,20 +4154,20 @@ void   load_fd()
   if ((fp = efopen("phi.fd", "rb")) == nullptr) {
     fprintf(stderr, "Warning: Can not find floor data file. [phi.fd]\n");
   } else
-  for (y = 0; y < MAX_Y; y++) { /* エリアデータ */
+  for (y = 0; y < world_h; y++) { /* エリアデータ */
     if (efgets(buf2.data(), buf2.size(), fp) == nullptr) {
       break;
     }
     p = buf2.data();
-    for (x = 0; x < MAX_X; x++) {
+    for (x = 0; x < world_w; x++) {
       map[y][x].area = (unsigned char) hexadecimal_load(2, &p);
 #ifdef AREA_SUB
       map[y][x].area_sub = (unsigned char) hexadecimal_load(1, &p);
 #endif
     }
   }
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++)
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++)
       ary[map[y][x].area] = -1;
   j = 0;
   for (i = 0; i < 256; i++) { /* エリア番号変換テーブル */
@@ -3604,8 +4178,8 @@ void   load_fd()
     }
   }
   flr_max = j;
-  for (y = 0; y < MAX_Y; y++) { /* エリア番号変換 */
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) { /* エリア番号変換 */
+    for (x = 0; x < world_w; x++) {
       map[y][x].area = (unsigned char) ary[map[y][x].area];
     }
   }
@@ -4112,7 +4686,7 @@ void   load_td_swt()
       msgd[rmdn].orgn = decimal_load(4, &p); /* add for used boid number bug 20041117 */
       msgd[rmdn].next = decimal_load(4, &p);
       msgd[rmdn].wait = decimal_load(4, &p);
-      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z') && (*p != 'y') && (*p != 's')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */ /* y/s: 選択拡張 (PHIDM NEO extension, from MRDM) */
+      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z') && (*p != 'y') && (*p != 's') && (*p != 'v')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */ /* y/s: 選択拡張 (PHIDM NEO extension, from MRDM) */
   p++;
       if (*p == '\"') {
   p++;
@@ -4146,6 +4720,17 @@ void   load_td_swt()
     p++;
     SKIP_SPACE(p);
     msgd[rmdn].type = 3;                     /* 拡張フラグ3: 残り全部が FX ペイロード */
+    CPYSTR(buf2, p);
+    l = std::strlen(buf2);
+    while (l > 0 && (buf2[l - 1] == '\n' || buf2[l - 1] == '\r'
+                     || buf2[l - 1] == ' ' || buf2[l - 1] == '\t'))
+      buf2[--l] = '\0';
+    msgd[rmdn].data.mesg = findstr(buf2);
+  }
+  else if (*p == 'v') {                         /* :A拡張 幻影ビュー (PHIDM NEO extension) */
+    p++;
+    SKIP_SPACE(p);
+    msgd[rmdn].type = 6;
     CPYSTR(buf2, p);
     l = std::strlen(buf2);
     while (l > 0 && (buf2[l - 1] == '\n' || buf2[l - 1] == '\r'
@@ -4323,7 +4908,7 @@ void   load_td_swt()
        進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
     while (*p != '\"' && *p != '\0' && *p != '\n') {
       j = flagno_load(&p);
-      if (j < 0 || j >= GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX)
+      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
         continue;
       abf[lpt++].di = j;
       abf[i].di++;  /* チェックするフラグの個数 */
@@ -4623,6 +5208,7 @@ void   load_td_swt()
       case 68:    /* FX スイッチ (PHIDM NEO extension) */
       case 69:    /* FX スイッチ: 効果音 (PHIDM NEO extension) */
       case 70:    /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+      case 72:    /* 幻影ビュー (PHIDM NEO extension) */
   SKIP_SPACE(p);
   if (*p == '\"') {
     p++;
@@ -4652,7 +5238,7 @@ void   load_td_swt()
        進めないため、そのままだと無限ループになる (c-bugs 4-54)。 */
     while (*p != '\"' && *p != '\0' && *p != '\n') {
       j = flagno_load(&p);
-      if (j < 0 || j >= GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX)
+      if (j < 0 || j >= opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
         continue;
       abf[lpt++].di = j;
       abf[i].di++;  /* 変化させるフラグの個数 */
@@ -4985,6 +5571,345 @@ void   free_swtd()
   free(menud); /* add for menu 20041212 */
 }
 
+
+/* MapData.chr (1マスのキャラ番号表、opt_onespace 件) の
+   確保・クリア・コピー・比較 (第11段階)。chr はポインタなので
+   構造体の memcpy/memset/memcmp は使えない。静的視界
+   (last_view / view7 / view11 / eagle) は初回使用時に
+   mapdata_ensure_chr() で遅延確保する。 */
+void mapdata_ensure_chr(MapData *d)
+{
+  if (d->chr == nullptr) {
+#if MAX_ENEMIES > 191
+    d->chr = (short int *) std::calloc(opt_onespace, sizeof(d->chr[0]));
+#else
+    d->chr = (unsigned char *) std::calloc(opt_onespace,
+                                            sizeof(d->chr[0]));
+#endif
+    if (d->chr == nullptr) {
+      fprintf(stderr, "Insufficient memory for map chr "
+              "(onespace=%d)\n", opt_onespace);
+      exit(1);
+    }
+  }
+}
+
+void mapdata_clear(MapData *d)
+{
+  mapdata_ensure_chr(d);
+  d->tip = 0;
+  d->surface = 0;
+  d->area = 0;
+  d->height = 0;
+  d->edge_r = 0;
+  d->edge_d = 0;
+#ifdef AREA_SUB
+  d->area_sub = 0;
+#endif
+  std::memset(d->chr, 0, sizeof(d->chr[0]) * opt_onespace);
+}
+
+void mapdata_copy(MapData *dst, const MapData *src)
+{
+  mapdata_ensure_chr(dst);
+  dst->tip = src->tip;
+  dst->surface = src->surface;
+  dst->area = src->area;
+  dst->height = src->height;
+  dst->edge_r = src->edge_r;
+  dst->edge_d = src->edge_d;
+#ifdef AREA_SUB
+  dst->area_sub = src->area_sub;
+#endif
+  if (src->chr != nullptr)
+    std::memcpy(dst->chr, src->chr, sizeof(dst->chr[0]) * opt_onespace);
+  else
+    std::memset(dst->chr, 0, sizeof(dst->chr[0]) * opt_onespace);
+}
+
+int mapdata_equal(const MapData *a, const MapData *b)
+{
+  if (a->tip != b->tip || a->surface != b->surface ||
+      a->area != b->area || a->height != b->height ||
+      a->edge_r != b->edge_r || a->edge_d != b->edge_d)
+    return 0;
+#ifdef AREA_SUB
+  if (a->area_sub != b->area_sub)
+    return 0;
+#endif
+  for (int i = 0; i < opt_onespace; i++) {
+    int ca = (a->chr != nullptr ? a->chr[i] : 0);
+    int cb = (b->chr != nullptr ? b->chr[i] : 0);
+    if (ca != cb)
+      return 0;
+  }
+  return 1;
+}
+
+int mapdata_view_equal(const MapData *a, const MapData *b, int cells)
+{
+  for (int i = 0; i < cells; i++)
+    if (!mapdata_equal(a + i, b + i))
+      return 0;
+  return 1;
+}
+
+void mapdata_view_copy(MapData *dst, const MapData *src, int cells)
+{
+  for (int i = 0; i < cells; i++)
+    mapdata_copy(dst + i, src + i);
+}
+
+/* cd / od と汎用フラグ・変数・gfbuf 系を phi.opt の件数で確保する。
+   上限 (MAX_ENEMIES / MAX_OBJECTS) で静的確保すると、小さな世界でも
+   cd だけで約2.3MBの bss を抱えるため。呼び出しは
+   startup_data_check() で phi.opt を読んだ後、データ読み込みの前。
+   CHRData / ObjData はポインタと整数だけの構造体なので、静的確保時の
+   ゼロ初期化と calloc は等価。 */
+void alloc_capacity()
+{
+  cd = (CHRData *) std::calloc(MAX_NTTYS + opt_enemies, sizeof(CHRData));
+  if (cd != nullptr) {
+    /* y/z 変数配列をキャラごとに確保する (第10段階)。
+       既定 (各16) では従来の構造体内配列と等価。 */
+    for (int i = 0; i < MAX_NTTYS + opt_enemies; i++) {
+      cd[i].pvar = (int *) std::calloc(opt_pvars, sizeof(int));
+      cd[i].svar = (int *) std::calloc(opt_svars, sizeof(int));
+      for (int vy = 0; vy < 5; vy++)
+        for (int vx = 0; vx < 5; vx++)
+          mapdata_ensure_chr(&(cd[i].view[vy][vx]));
+      if (cd[i].pvar == nullptr || cd[i].svar == nullptr) {
+        fprintf(stderr, "Insufficient memory for pvar/svar "
+                "(pvars=%d svars=%d)\n", opt_pvars, opt_svars);
+        exit(1);
+      }
+    }
+  }
+#if MAX_OBJECTS > 0
+  od = (ObjData *) std::calloc(opt_objects, sizeof(ObjData));
+#endif
+  generic_flag = (int *) std::calloc(opt_gflags, sizeof(int));
+  generic_variable = (int *) std::calloc(opt_gvars, sizeof(int));
+  gfbuf = (int *) std::calloc(
+      opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars, sizeof(int));
+  gfbuf2 = (int *) std::calloc(
+      opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars, sizeof(int));
+  if (generic_flag == nullptr || generic_variable == nullptr ||
+      gfbuf == nullptr || gfbuf2 == nullptr) {
+    fprintf(stderr, "Insufficient memory for generic flag/variable "
+            "(gflags=%d gvars=%d)\n", opt_gflags, opt_gvars);
+    exit(1);
+  }
+  if (cd == nullptr
+#if MAX_OBJECTS > 0
+      || od == nullptr
+#endif
+      ) {
+    fprintf(stderr, "Insufficient memory for cd/od (enemies=%d objects=%d)\n",
+            opt_enemies, opt_objects);
+    exit(1);
+  }
+}
+
+/* map / dobj を世界の実サイズ (world_w x world_h) で確保する。
+   上限 (MAX_X x MAX_Y) で静的確保すると、小さな世界でも
+   1プロセスあたり約12MBの bss を抱えるため。呼び出しは
+   startup_data_check() で世界サイズが決まった後、load_dd() の前。 */
+void alloc_world_map()
+{
+  int y;
+  map = (MapData **) std::calloc(world_h, sizeof(MapData *));
+#if MAX_OBJECTS > 0
+#if MAX_OBJECTS > 255
+  dobj = (unsigned short **) std::calloc(world_h, sizeof(unsigned short *));
+#else
+  dobj = (unsigned char **) std::calloc(world_h, sizeof(unsigned char *));
+#endif
+#endif
+  if (map == nullptr
+#if MAX_OBJECTS > 0
+      || dobj == nullptr
+#endif
+      ) {
+    fprintf(stderr, "Insufficient memory for world map\n");
+    exit(1);
+  }
+  for (y = 0; y < world_h; y++) {
+    map[y] = (MapData *) std::calloc(world_w, sizeof(MapData));
+    if (map[y] != nullptr) {
+      /* 1マスのキャラ番号表を opt_onespace 件ずつ確保する
+         (第11段階)。行ごとに一括確保して各セルへ配る。 */
+#if MAX_ENEMIES > 191
+      short int *chrbuf = (short int *) std::calloc(
+          (size_t) world_w * opt_onespace, sizeof(short int));
+#else
+      unsigned char *chrbuf = (unsigned char *) std::calloc(
+          (size_t) world_w * opt_onespace, sizeof(unsigned char));
+#endif
+      if (chrbuf == nullptr) {
+        fprintf(stderr, "Insufficient memory for world map chr "
+                "(onespace=%d)\n", opt_onespace);
+        exit(1);
+      }
+      for (int x = 0; x < world_w; x++)
+        map[y][x].chr = chrbuf + (size_t) x * opt_onespace;
+    }
+#if MAX_OBJECTS > 0
+#if MAX_OBJECTS > 255
+    dobj[y] = (unsigned short *) std::calloc(world_w, sizeof(unsigned short));
+#else
+    dobj[y] = (unsigned char *) std::calloc(world_w, sizeof(unsigned char));
+#endif
+#endif
+    if (map[y] == nullptr
+#if MAX_OBJECTS > 0
+        || dobj[y] == nullptr
+#endif
+        ) {
+      fprintf(stderr, "Insufficient memory for world map\n");
+      exit(1);
+    }
+  }
+}
+
+
+/* ===== 境界通行 (PHIDM NEO extension) =====
+ * phi.dd / phi.ddx の末尾行:
+ *   :E x y D K [n]
+ *   x y = 座標、D = 境界の向き (N/E/S/W)、K = 種類、n = 連続数
+ *   (境界と直交する向きへ n マス分繰り返す。E/W 境界は南へ、
+ *    N/S 境界は東へ)。
+ *   K: '=' 崖、'f' 柵、'.' 対モンスター、'!' 対知的生物、
+ *      'a' アストラル体除く全て、'>' 一方通行崖 (D の向きへだけ
+ *      通れる)、'0' / '-' 境界を消す。
+ * 境界は東境界 (edge_r) と南境界 (edge_d) の持ち主マスに正規化して
+ * 保持するので、どちらの側から書いても同じ境界になる。
+ * extension_only の時は拡張エリア (FF_EXTENSION) の持ち主マスだけ
+ * 適用する (地形の phi.ddx 置き換えと同条件)。
+ */
+static void load_edge_line(char *buf, int extension_only)
+{
+  char *p = buf + 2;
+  int x = decimal_load_arbitrarily(&p);
+  int y = decimal_load_arbitrarily(&p);
+  char d, k;
+  int count = 1, kind = 0, oneway = 0, code, i;
+
+  if (x < 0 || y < 0)
+    return;
+  SKIP_SPACE(p);
+  d = *p;
+  if (d)
+    p++;
+  SKIP_SPACE(p);
+  k = *p;
+  if (k)
+    p++;
+  SKIP_SPACE(p);
+  if (*p >= '0' && *p <= '9')
+    count = decimal_load_arbitrarily(&p);
+  if (count < 1)
+    count = 1;
+  if (count > 4096)
+    count = 4096;
+  switch (k) {
+  case '=': kind = EDGE_CLIFF; break;
+  case 'f': kind = EDGE_FENCE; break;
+  case '.': kind = EDGE_MONSTER; break;
+  case '!': kind = EDGE_INTELLIGENT; break;
+  case 'a': kind = EDGE_ASTRAL; break;
+  case '>':
+    kind = EDGE_CLIFF;
+    oneway = (d == 'E' || d == 'S') ? EDGE_ONEWAY_FWD : EDGE_ONEWAY_BACK;
+    break;
+  case '0':
+  case '-': kind = 0; break;
+  default: return;
+  }
+  code = kind | oneway;
+  for (i = 0; i < count; i++) {
+    int ox, oy, axis;
+
+    if (d == 'E' || d == 'W') {
+      axis = 0;
+      ox = (d == 'E') ? x : x - 1;
+      oy = y + i;
+    } else if (d == 'S' || d == 'N') {
+      axis = 1;
+      ox = x + i;
+      oy = (d == 'S') ? y : y - 1;
+    } else {
+      return;
+    }
+    if (ox < 0 || ox >= world_w || oy < 0 || oy >= world_h)
+      continue;
+    if (extension_only && !(fld[map[oy][ox].area].flag & FF_EXTENSION))
+      continue;
+    if (axis == 0)
+      map[oy][ox].edge_r = (unsigned char)code;
+    else
+      map[oy][ox].edge_d = (unsigned char)code;
+  }
+}
+
+/* save_dd の末尾へ :E 行を書き戻す。これを怠ると保存のたびに
+ * 全境界が消える。同じコードの連続は n でまとめる。 */
+static void save_edge_lines(FILE *fp, int w, int h)
+{
+  int x, y;
+
+  for (y = 0; y < h; y++) { /* 南境界: 行ごとに東へ連続 */
+    x = 0;
+    while (x < w) {
+      int code = map[y][x].edge_d;
+      int x0, n;
+
+      if (!code) {
+        x++;
+        continue;
+      }
+      x0 = x;
+      while (x < w && map[y][x].edge_d == code)
+        x++;
+      n = x - x0;
+      if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+          (code & EDGE_ONEWAY_BACK))
+        fprintf(fp, ":E %03d %03d N > %d\n", x0, y + 1, n);
+      else if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+               (code & EDGE_ONEWAY_FWD))
+        fprintf(fp, ":E %03d %03d S > %d\n", x0, y, n);
+      else
+        fprintf(fp, ":E %03d %03d S %c %d\n", x0, y,
+                edge_wire_char(code, 1), n);
+    }
+  }
+  for (x = 0; x < w; x++) { /* 東境界: 列ごとに南へ連続 */
+    y = 0;
+    while (y < h) {
+      int code = map[y][x].edge_r;
+      int y0, n;
+
+      if (!code) {
+        y++;
+        continue;
+      }
+      y0 = y;
+      while (y < h && map[y][x].edge_r == code)
+        y++;
+      n = y - y0;
+      if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+          (code & EDGE_ONEWAY_BACK))
+        fprintf(fp, ":E %03d %03d W > %d\n", x + 1, y0, n);
+      else if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+               (code & EDGE_ONEWAY_FWD))
+        fprintf(fp, ":E %03d %03d E > %d\n", x, y0, n);
+      else
+        fprintf(fp, ":E %03d %03d E %c %d\n", x, y0,
+                edge_wire_char(code, 0), n);
+    }
+  }
+}
+
 void   load_dd()
 {
   int    x, y;
@@ -5064,9 +5989,11 @@ void   load_dd()
   CPYSTR(cirunit, "gp");
   std::memset(init_graphic, '\0', sizeof(init_graphic));
 
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
       map[y][x].tip = (T_MWALL | T_ROOF);
+      map[y][x].edge_r = 0;
+      map[y][x].edge_d = 0;
 #if MAX_OBJECTS > 0
       dobj[y][x] = 0;
 #endif
@@ -5074,32 +6001,36 @@ void   load_dd()
 
   if ((fp = efopen("phi.dd", "rb")) == nullptr)
     return;
-  for (y = 0; y < MAX_Y; y++) {
+  for (y = 0; y < world_h; y++) {
     if (efgets(buf2.data(), MAX_X * 2 + 2, fp) == nullptr)
       break;
     p = buf2.data();
-    for (x = 0; x < MAX_X; x++, p += 2) {
+    for (x = 0; x < world_w; x++, p += 2) {
       map[y][x].tip = set_dd(p);
       map[y][x].height = dd_height_of(p);
     }
   }
-  for (x = 0; x < MAX_X; x++)
-    map[0][x].tip = map[MAX_Y - 1][x].tip = (T_MWALL | T_ROOF);
-  for (y = 0; y < MAX_Y; y++)
-    map[y][0].tip = map[y][MAX_X - 1].tip = (T_MWALL | T_ROOF);
-  for (x = 0; x < MAX_X; x++)
-    map[0][x].height = map[MAX_Y - 1][x].height = 0;
-  for (y = 0; y < MAX_Y; y++)
-    map[y][0].height = map[y][MAX_X - 1].height = 0;
+  for (x = 0; x < world_w; x++)
+    map[0][x].tip = map[world_h - 1][x].tip = (T_MWALL | T_ROOF);
+  for (y = 0; y < world_h; y++)
+    map[y][0].tip = map[y][world_w - 1].tip = (T_MWALL | T_ROOF);
+  for (x = 0; x < world_w; x++)
+    map[0][x].height = map[world_h - 1][x].height = 0;
+  for (y = 0; y < world_h; y++)
+    map[y][0].height = map[y][world_w - 1].height = 0;
   while(1) {
     if (efgets(buf.data(), buf.size(), fp) == nullptr)
       break;
+    if (*buf.data() == ':' && buf[1] == 'E') {
+      load_edge_line(buf.data(), 0);
+      continue;
+    }
     if (*buf.data() != ':' || buf[1] != 'T')
       continue;
     p = buf.data()+2;
     x = decimal_load(3,&p);
     y = decimal_load(3,&p);
-    if (x >= 0 && x < MAX_X && y >= 0 && y < MAX_Y) {
+    if (x >= 0 && x < world_w && y >= 0 && y < world_h) {
       SKIP_SPACE(p);
       map[y][x].surface = (unsigned char)(set_dd(p) & TMASK);
       map[y][x].tip |= T_SURFACE;
@@ -5425,7 +6356,7 @@ void   load_dd()
     case 'G':
       x = decimal_load(3, &p);
       y = decimal_load(3, &p);
-      if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1) {
+      if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1) {
   map[y][x].tip &= TCLEAR;
   map[y][x].tip |= T_TGATE;
       }
@@ -5496,7 +6427,7 @@ log_print(debug_buf);
   remap_lock_and_board(0);
   gfn = 0;
   gfn2 = 0;
-  for (i = 0; i < GFLAG_MAX; i++) { /* 汎用フラグ初期化 */
+  for (i = 0; i < opt_gflags; i++) { /* 汎用フラグ初期化 */
     generic_flag[i] = FLAG_OFF;
   }
   load_td_swt();
@@ -5525,8 +6456,8 @@ void   remap_lock_and_board(int f)
   char  *p;
   int    i;
 
-  for (y = 0; y < MAX_Y; y++)
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++)
+    for (x = 0; x < world_w; x++) {
       map[y][x].tip &= ~T_MESSAGE;
       switch (map[y][x].tip & TMASK) {
       case T_LBOX:
@@ -5567,7 +6498,7 @@ void   remap_lock_and_board(int f)
     p = buf.data() + 2;
     x = decimal_load(3, &p);
     y = decimal_load(3, &p);
-    if (x >= 1 && x < MAX_X - 1 && y >= 1 && y < MAX_Y - 1)
+    if (x >= 1 && x < world_w - 1 && y >= 1 && y < world_h - 1)
       switch (*(buf.data() + 1)) {
       case 'G':
   SKIP_SPACE(p);
@@ -5624,12 +6555,24 @@ void   extension_dd(int n)
 
   if ((fp = efopen("phi.ddx", "rb")) == nullptr)
     return;
-  for (y = 0; y < MAX_Y-1; y++) {
+  /* 境界通行: phi.ddx の :E 行で置き換えるため、拡張エリアの
+   * 持ち主マスの境界を先に消す (行を消せば境界も消える)。 */
+  {
+    int ex, ey;
+
+    for (ey = 0; ey < world_h; ey++)
+      for (ex = 0; ex < world_w; ex++)
+        if (fld[map[ey][ex].area].flag & FF_EXTENSION) {
+          map[ey][ex].edge_r = 0;
+          map[ey][ex].edge_d = 0;
+        }
+  }
+  for (y = 0; y < world_h-1; y++) {
     if (efgets(buf2.data(), MAX_X * 2 + 2, fp) == nullptr)
       break;
     if(y == 0) continue;
     for (x = 0, p = buf2.data();
-   x < MAX_X-1 && *p!='\0' && *p!='\n' && *(p+1)!='\0' && *(p+1)!='\n';
+   x < world_w-1 && *p!='\0' && *p!='\n' && *(p+1)!='\0' && *(p+1)!='\n';
    x++, p += 2){
       if(x == 0) continue;
       if(fld[map[y][x].area].flag & FF_EXTENSION){
@@ -5646,12 +6589,16 @@ void   extension_dd(int n)
   while(1) {
     if (efgets(buf.data(), buf.size(), fp) == nullptr)
       break;
+    if (*buf.data() == ':' && buf[1] == 'E') {
+      load_edge_line(buf.data(), 1);
+      continue;
+    }
     if (*buf.data() != ':' || buf[1] != 'T')
       continue;
     p = buf.data()+2;
     x = decimal_load(3,&p);
     y = decimal_load(3,&p);
-    if (x >= 0 && x < MAX_X && y >= 0 && y < MAX_Y) {
+    if (x >= 0 && x < world_w && y >= 0 && y < world_h) {
       SKIP_SPACE(p);
       map[y][x].surface = (unsigned char)(set_dd(p) & TMASK);
       map[y][x].tip |= T_SURFACE;
@@ -5792,8 +6739,8 @@ int    save_dd()
 
   if ((fp = efopen("phi.dd", "wb")) == nullptr)
     return (1);
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0, p = buf.data(); x < MAX_X; x++, p += 2) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0, p = buf.data(); x < world_w; x++, p += 2) {
       switch (map[y][x].tip & TMASK) {
       default:
   *p = ' ';
@@ -5907,8 +6854,8 @@ int    save_dd()
     *p = 0;
     fputs(buf.data(), fp);
   }
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0; x < world_w; x++) {
       if (map[y][x].tip & T_SURFACE) {
         snprintf(buf2.data(),buf2.size(),":T %03d %03d   \n",x,y);
         p = buf2.data()+11;
@@ -6007,6 +6954,7 @@ int    save_dd()
       }
     }
   }
+  save_edge_lines(fp, world_w, world_h);
   efclose(fp);
 #ifdef DEBUG
   snprintf(debug_buf,sizeof(debug_buf),"save_dd complete");
@@ -7155,7 +8103,7 @@ void npc_action_effect(int n, int sx, int sy, int f, int l)
     case 94:  /* 汎用変数 = 0 */
     case 95:  /* 汎用変数 ++ */
     case 96:  /* 汎用変数 -- */
-      if (l >= GVAR_MAX)
+      if (l >= opt_gvars)
         return;
       if (f == 94)
         generic_variable[l] = 0;
@@ -7164,19 +8112,19 @@ void npc_action_effect(int n, int sx, int sy, int f, int l)
       else
         generic_variable[l]--;
       /* 変更を条件10/20の再評価へ伝える (change_flag と同じ経路) */
-      if (gfn2 < (int) (sizeof(gfbuf2) / sizeof(gfbuf2[0])))
-        gfbuf2[gfn2++] = GFLAG_MAX + PFLAG_MAX + l;
+      if (gfn2 < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars)
+        gfbuf2[gfn2++] = opt_gflags + PFLAG_MAX + l;
       return;
     case 97:  /* 汎用フラグ反転 */
-      if (l < GFLAG_MAX)
+      if (l < opt_gflags)
         change_flag(n, l, FLAG_REV, 0);
       return;
     case 98:  /* 汎用フラグ OFF */
-      if (l < GFLAG_MAX)
+      if (l < opt_gflags)
         change_flag(n, l, FLAG_OFF, 0);
       return;
     case 99:  /* 汎用フラグ ON */
-      if (l < GFLAG_MAX)
+      if (l < opt_gflags)
         change_flag(n, l, FLAG_ON, 0);
       return;
     default:
@@ -7450,7 +8398,7 @@ int   load_switch(int n, int sx, int sy, int f)
   int    xx, yy;
   int    prop, px, py;  /* 動作51/52/81/82 の伝播制御 (PHIDM NEO extension, from JET) */
   int    i, j, k, l, m, lpt, cn;
-  int    cbuf[MAX_ENEMIES];
+  std::vector<int> cbuf(opt_enemies);
   ItemOData **ip, *ip2;
   int    done;
   char  *p;
@@ -7830,18 +8778,18 @@ int   load_switch(int n, int sx, int sy, int f)
       i = swtd[cn][lpt++].di; /* チェックすべきフラグの個数 */
       while (--i >= 0) {
   j = swtd[cn][lpt++].di;
-  if (j < GFLAG_MAX) {
+  if (j < opt_gflags) {
     if (generic_flag[j] == FLAG_OFF) {
       k = 0;
       break;
     }
-  } else if (j < GFLAG_MAX + PFLAG_MAX) { /* add for personal flag 20000804 */
-    if (!(cd[n].pflag & (1 << (j-GFLAG_MAX)))) {
+  } else if (j < opt_gflags + PFLAG_MAX) { /* add for personal flag 20000804 */
+    if (!(cd[n].pflag & (1 << (j-opt_gflags)))) {
       k = 0;
       break;
     }
-  } else if (j < GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX) {
-    if (!var_value(n,j-GFLAG_MAX-PFLAG_MAX)) {
+  } else if (j < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars) {
+    if (!var_value(n,j-opt_gflags-PFLAG_MAX)) {
       k = 0;
       break;
     }
@@ -7873,7 +8821,7 @@ int   load_switch(int n, int sx, int sy, int f)
       l = 0;
       i = swtd[cn][lpt++].di;
       for (m=0;m<gfn;m++) {
-        if (gfbuf[m] - GFLAG_MAX - PFLAG_MAX == i)
+        if (gfbuf[m] - opt_gflags - PFLAG_MAX == i)
             break;
       }
       if (m==gfn)
@@ -7882,7 +8830,7 @@ int   load_switch(int n, int sx, int sy, int f)
       j = swtd[cn][lpt++].di;
       if (swtd[cn][lpt++].di) {
         for (m=0;m<gfn;m++) {
-          if (gfbuf[m] - GFLAG_MAX - PFLAG_MAX == j)
+          if (gfbuf[m] - opt_gflags - PFLAG_MAX == j)
             break;
         }
         if (m==gfn)
@@ -7932,7 +8880,7 @@ int   load_switch(int n, int sx, int sy, int f)
     case 21: /* 指定NPC殺害時 */
       /* target の範囲と name の NULL を確かめてから比べる (c-bugs 4-24) */
       p = swtd[cn][lpt++].dp;
-      if (cd[n].target < 0 || cd[n].target >= MAX_NTTYS + MAX_ENEMIES
+      if (cd[n].target < 0 || cd[n].target >= MAX_NTTYS + opt_enemies
        || cd[cd[n].target].name == nullptr || p == nullptr
        || std::strcmp(cd[cd[n].target].name, p)) {
         continue; /* 条件外のNPC殺害 */
@@ -7955,7 +8903,7 @@ int   load_switch(int n, int sx, int sy, int f)
       wbuf[1] = (char) (swtd[cn][lpt++].di & 0xff);
       wbuf[2] = '\0';
       /* 座標が地図の外なら地形は変えない (c-bugs 4-57) */
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y) {
+      if (xx >= 0 && xx < world_w && yy >= 0 && yy < world_h) {
         if (i == 1) {
           map[yy][xx].tip = ((map[yy][xx].tip & (TCLEAR ^ T_ROOF)) | set_dd(wbuf));
           map[yy][xx].height = dd_height_of(wbuf);
@@ -7969,7 +8917,7 @@ int   load_switch(int n, int sx, int sy, int f)
       write_companion(n, 0, wbuf, 0);
       break;
     case 24:
-      if (xx >= 0 && xx < MAX_X && yy >= 0 && yy < MAX_Y)
+      if (xx >= 0 && xx < world_w && yy >= 0 && yy < world_h)
         map[yy][xx].tip &= ~T_SURFACE;
       snprintf(wbuf, sizeof(wbuf),"#remap\n");
       write_companion(n, 0, wbuf, 0);
@@ -7979,8 +8927,8 @@ int   load_switch(int n, int sx, int sy, int f)
       j = swtd[cn][lpt++].di;
       /* 始点が地図の外 (負値含む) なら何もしない (c-bugs 4-57) */
       if (xx >= 0 && yy >= 0)
-        for(; *p != '\0' && yy < MAX_Y-2 ; yy++)
-          for(i = 0; *p != '\0' && i < j && xx+i < MAX_X-2; p += 2 , i++) {
+        for(; *p != '\0' && yy < world_h-2 ; yy++)
+          for(i = 0; *p != '\0' && i < j && xx+i < world_w-2; p += 2 , i++) {
             map[yy][xx+i].tip = ((map[yy][xx+i].tip & (TCLEAR ^ T_ROOF)) | set_dd(p));
             map[yy][xx+i].height = dd_height_of(p);
           }
@@ -8027,6 +8975,9 @@ int   load_switch(int n, int sx, int sy, int f)
       break;
     case 70:    /* FX: BGM変更 (PHIDM NEO extension) */
       fx_switch_action(n, 70, swtd[cn][lpt++].dp);
+      break;
+    case 72:    /* 幻影ビュー (PHIDM NEO extension) */
+      scene_action(n, swtd[cn][lpt++].dp);
       break;
     case 16:         /* 特殊範囲メッセージ added by Qajin 20000102 */
       switch (swtd[cn][lpt++].di) {
@@ -8135,10 +9086,10 @@ int   load_switch(int n, int sx, int sy, int f)
         cd[n].y += yy;
       }
       /* bug ? fix 20000802 */
-      if (cd[n].x < 1 || cd[n].x >= MAX_X - 1)
-        cd[n].x %= MAX_X;
-      if (cd[n].y < 1 || cd[n].y >= MAX_Y - 1)
-        cd[n].y %= MAX_Y;
+      if (cd[n].x < 1 || cd[n].x >= world_w - 1)
+        cd[n].x %= world_w;
+      if (cd[n].y < 1 || cd[n].y >= world_h - 1)
+        cd[n].y %= world_h;
       switch (swtd[cn][lpt++].di) {
       case 'n':
       case 'N':   /* 北 */
@@ -8181,7 +9132,7 @@ int   load_switch(int n, int sx, int sy, int f)
     case 7:     /* クリーチャー発生スイッチ */
       CPYSTR(wbuf, swtd[cn][lpt++].dp);
       i = std::strlen(wbuf);
-      for (j = 0; j < max_enemy && j < MAX_ENEMIES; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
+      for (j = 0; j < max_enemy && j < opt_enemies; j++) { /* cbuf は MAX_ENEMIES 要素。max_enemy がそれを超える phi.ed では範囲外になる (c-bugs 4-60/4-26) */
   if (ed_o[j].apc == 2 &&
       !std::strncmp(ed_o[j].name, wbuf, i) &&
       (ed_o[j].name[i] == '\0' || ed_o[j].name[i] == ' ')) {
@@ -8191,7 +9142,7 @@ int   load_switch(int n, int sx, int sy, int f)
   }
       }
       for (j = MAX_NTTYS; j < enmax; j++) {
-  if ((cd[j].et >= 0) && cd[j].et < MAX_ENEMIES && cbuf[cd[j].et] != 0) {
+  if ((cd[j].et >= 0) && cd[j].et < opt_enemies && cbuf[cd[j].et] != 0) {
     if (cd[j].type == CT_NOEXIST) { /* 発生 */
       if (cd[j].ec == 0) {
         cd[j].wt = fsps(80, ed_o[cd[j].et].apt, 900000);
@@ -8457,15 +9408,15 @@ void   change_flag(int n, int f, int ctrl, int first)
   int on;
 
   on = 0;
-    if (f < GFLAG_MAX) {
+    if (f < opt_gflags) {
       if (ctrl == FLAG_REV) {
         generic_flag[f] ^= 1;
       } else {
         generic_flag[f] = ctrl;
       }
       on = generic_flag[f];
-    } else if (f < GFLAG_MAX + PFLAG_MAX) {
-      p = 1 << (f - GFLAG_MAX);
+    } else if (f < opt_gflags + PFLAG_MAX) {
+      p = 1 << (f - opt_gflags);
       if (ctrl == FLAG_REV) {
         cd[n].pflag ^= p;
       } else if (ctrl == FLAG_ON) {
@@ -8474,27 +9425,27 @@ void   change_flag(int n, int f, int ctrl, int first)
         cd[n].pflag &= ~p;
       }
       on = (cd[n].pflag & p ? 1 : 0);
-    } else if (f < GFLAG_MAX + PFLAG_MAX + GVAR_MAX) {
+    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars) {
       if (ctrl == FLAG_REV) {
-        generic_variable[f-GFLAG_MAX-PFLAG_MAX] = !generic_variable[f-GFLAG_MAX-PFLAG_MAX];
+        generic_variable[f-opt_gflags-PFLAG_MAX] = !generic_variable[f-opt_gflags-PFLAG_MAX];
       } else {
-        generic_variable[f-GFLAG_MAX-PFLAG_MAX] = ctrl;
+        generic_variable[f-opt_gflags-PFLAG_MAX] = ctrl;
       }
-      on = generic_variable[f-GFLAG_MAX-PFLAG_MAX];
-    } else if (f < GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX) {
+      on = generic_variable[f-opt_gflags-PFLAG_MAX];
+    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars) {
       if (ctrl == FLAG_REV) {
-        cd[n].pvar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX] = !(cd[n].pvar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX]);
+        cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars] = !(cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars]);
       } else {
-        cd[n].pvar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX] = ctrl;
+        cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars] = ctrl;
       }
-      on = cd[n].pvar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX];
-    } else if (f < GFLAG_MAX + PFLAG_MAX + GVAR_MAX + PVAR_MAX + SVAR_MAX) {
+      on = cd[n].pvar[f-opt_gflags-PFLAG_MAX-opt_gvars];
+    } else if (f < opt_gflags + PFLAG_MAX + opt_gvars + opt_pvars + opt_svars) {
       if (ctrl == FLAG_REV) {
-        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX] = !(cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX]);  /* 減算は PVAR_MAX (c-bugs 1-6) */
+        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars] = !(cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars]);  /* 減算は opt_pvars (c-bugs 1-6) */
       } else {
-        cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-PVAR_MAX] = ctrl;  /* c-bugs 1-6 */
+        cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars] = ctrl;  /* c-bugs 1-6 */
       }
-      on = cd[n].svar[f-GFLAG_MAX-PFLAG_MAX-GVAR_MAX-SVAR_MAX];
+      on = cd[n].svar[f-opt_gflags-PFLAG_MAX-opt_gvars-opt_pvars]; /* 減算は opt_pvars (第10段階で修正) */
     }
 
     if (on) {
@@ -8649,7 +9600,7 @@ int    save_sd(int n, int x, int y, int tp, char *mes, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     switch (*(rbuf + 1)) {
@@ -8756,7 +9707,7 @@ int    save_sd(int n, int x, int y, int tp, char *mes, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     if (*(rbuf + 1) == tp && x == xx && y == yy)
@@ -8847,7 +9798,7 @@ int    set_title(int n, int x, int y, int f)
     p = rbuf + 2;
     xx = decimal_load(3, &p);
     yy = decimal_load(3, &p);
-    if (xx < 1 || xx >= MAX_X - 1 || yy < 1 || yy >= MAX_Y - 1)
+    if (xx < 1 || xx >= world_w - 1 || yy < 1 || yy >= world_h - 1)
       continue;
     SKIP_SPACE(p);
     switch (*(rbuf + 1)) {
@@ -9605,6 +10556,7 @@ void   str_gc()
   case 68:  /* FX スイッチ (PHIDM NEO extension) */
   case 69:  /* FX スイッチ: 効果音 (PHIDM NEO extension) */
   case 70:  /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+  case 72:  /* 幻影ビュー (PHIDM NEO extension) */
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
     }
@@ -9652,7 +10604,7 @@ void   str_gc()
   /* add for quick message search 20030501 */
   for(i=0;i<msgn;i++) {
     if(msgd[i].type == 0 || msgd[i].type == 3
-      || msgd[i].type == 4 || msgd[i].type == 5) {
+      || msgd[i].type == 4 || msgd[i].type == 5 || msgd[i].type == 6) {
       /* type 4/5 は :A 拡張 (y=Yes/No, s=選択肢) で data.mesg に文字列を持つので、
          マークしないと str_gc のたびに解放されて表示時に宙ぶらりんになる */
       if ((dp = msgd[i].data.mesg) != nullptr) {
@@ -9708,7 +10660,7 @@ void   str_gc()
 
 #if MAX_OBJECTS > 0
   /* オブジェクト */
-  for(i=0;i<MAX_OBJECTS;i++){
+  for(i=0;i<opt_objects;i++){
     if(od[i].gname != nullptr)
         findstrdata(od[i].gname)->c = -1;
     if(od[i].name != nullptr)
@@ -9765,8 +10717,8 @@ void   item_destruct()
   int    i;
   int    f;
 
-  for (x = 0; x < MAX_X; x++) {
-    for (y = 0; y < MAX_Y; y++) {
+  for (x = 0; x < world_w; x++) {
+    for (y = 0; y < world_h; y++) {
       ip = nullptr;
       if (map[y][x].tip & (T_ITEM | T_TRAP)) {
   f = ~(T_ITEM | T_TRAP);
@@ -9786,10 +10738,10 @@ void   item_destruct()
       tax++;
     } else {
     /* add for variable multi characters in one space 20000721 */
-        for (i = 0; i < MAX_CHRS_INONE; i++)
+        for (i = 0; i < opt_onespace; i++)
             if (map[y][x].chr[i])
                 break;
-      if (i < MAX_CHRS_INONE ||
+      if (i < opt_onespace ||
     ((map[y][x].tip & TMASK) == T_BOX) ||
     ((map[y][x].tip & TMASK) == T_LBOX)) {
         f |= (is_trap(*ip) ? T_TRAP : T_ITEM);
@@ -9821,8 +10773,8 @@ void   min_proc()
   remap_gate_and_switch();
 
   item_destruct();
-  for (y = 0; y < MAX_Y; y++) {
-    for (x = 0; x < MAX_X; x++) {
+  for (y = 0; y < world_h; y++) {
+    for (x = 0; x < world_w; x++) {
       switch (map[y][x].tip & TMASK) { /* 草が生える */
       case T_WATER:
   if (PER_DICE >= 50)
@@ -9852,7 +10804,7 @@ void   min_proc()
   case 3:
     dx--;
   }
-  if ((dx > 0 && dx < MAX_X - 1) && (dy > 0 && dy < MAX_Y - 1) &&
+  if ((dx > 0 && dx < world_w - 1) && (dy > 0 && dy < world_h - 1) &&
       !(map[dy][dx].tip & T_ROOF) && !(map[dy][dx].tip & TMASK)) {
     map[dy][dx].tip |= T_PLANT;
   }
@@ -9905,8 +10857,8 @@ void   min_proc()
 
 void    clear_gate_and_switch_on_map(){
   int x, y;
-  for(y=1; y<=MAX_Y-2; y++)
-    for(x=1; x<=MAX_X-2; x++){
+  for(y=1; y<=world_h-2; y++)
+    for(x=1; x<=world_w-2; x++){
       if((map[y][x].tip & TMASK) == T_TGATE)
   map[y][x].tip = (map[y][x].tip & TCLEAR) | T_EWALL ;
   map[y][x].tip &= ~T_SWITCH;
@@ -9923,7 +10875,7 @@ void    remap_gate_and_switch()
     if (gatedata[cn][0].di == 'G') {
       x = gatedata[cn][1].di;
       y = gatedata[cn][2].di;
-      if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+      if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
   continue;
       map[y][x].tip = ((map[y][x].tip & TCLEAR) | T_TGATE);
     }
@@ -9937,7 +10889,7 @@ void    remap_gate_and_switch()
 */
       x = swtd[cn][0].di;
       y = swtd[cn][1].di;
-      if (x < 1 || x >= MAX_X - 1 || y < 1 || y >= MAX_Y - 1)
+      if (x < 1 || x >= world_w - 1 || y < 1 || y >= world_h - 1)
   continue;
       map[y][x].tip |= T_SWITCH;
 /*
@@ -10679,14 +11631,14 @@ int    flagno_load(char **p)
    case 'X':
     if ((j = varno_load(p))<0)
         return (-1);
-    return (j + GFLAG_MAX + PFLAG_MAX);
+    return (j + opt_gflags + PFLAG_MAX);
      break;
    case 's': /* for saved flag 20010622 */
    case 'S':
     j = SFLAG_MAX;
    case 'p':
    case 'P':
-    j += GFLAG_MAX;
+    j += opt_gflags;
     (*p)++;
     if ((**p) >= '0' && (**p) <= '9')
       j += ((**p) - '0');
@@ -10714,10 +11666,10 @@ int    varno_load(char **p)
   switch (**p) {
    case 'z':
    case 'Z':
-    j = PVAR_MAX;
+    j = opt_pvars;
    case 'y':
    case 'Y':
-    j += GVAR_MAX;
+    j += opt_gvars;
    case 'x':
    case 'X':
     (*p)++;
@@ -10728,12 +11680,12 @@ int    varno_load(char **p)
 
 int var_value(int n,int i)
 {
-    if (i < GVAR_MAX)
+    if (i < opt_gvars)
         return (generic_variable[i]);
-    else if (i < GVAR_MAX + PVAR_MAX)
-        return (cd[n].pvar[i-GVAR_MAX]);
-    else if (i < GVAR_MAX + PVAR_MAX + SVAR_MAX)
-        return (cd[n].svar[i-GVAR_MAX-PVAR_MAX]);
+    else if (i < opt_gvars + opt_pvars)
+        return (cd[n].pvar[i-opt_gvars]);
+    else if (i < opt_gvars + opt_pvars + opt_svars)
+        return (cd[n].svar[i-opt_gvars-opt_pvars]);
     return (0);
 }
 
@@ -10743,12 +11695,12 @@ void var_set_value(int n,int i,int v)
 {
     if (i < 0)
         return;
-    if (i < GVAR_MAX)
+    if (i < opt_gvars)
         generic_variable[i] = v;
-    else if (i < GVAR_MAX + PVAR_MAX)
-        cd[n].pvar[i-GVAR_MAX] = v;
-    else if (i < GVAR_MAX + PVAR_MAX + SVAR_MAX)
-        cd[n].svar[i-GVAR_MAX-PVAR_MAX] = v;
+    else if (i < opt_gvars + opt_pvars)
+        cd[n].pvar[i-opt_gvars] = v;
+    else if (i < opt_gvars + opt_pvars + opt_svars)
+        cd[n].svar[i-opt_gvars-opt_pvars] = v;
 }
 
 void   loadstr(char *buf, char **p, int f, int le)
@@ -11304,11 +12256,11 @@ int str_to_obj(char **p)
     if (name[0] == '\0')
         return (-1);
 
-    for(n = 0; n < MAX_OBJECTS; n++)
+    for(n = 0; n < opt_objects; n++)
       if (od[n].gname == nullptr)
         break;
 
-    if (n == MAX_OBJECTS)
+    if (n == opt_objects)
       return (-2);
 
     SKIP_SPACE(*p);
@@ -11424,9 +12376,10 @@ void clear_obj()
 {
   int i;
 
-  std::memset(dobj,'\0',sizeof(dobj));
-  std::memset(od,'\0',sizeof(od));
-  for(i=0;i<MAX_OBJECTS;i++)
+  for (i = 0; i < world_h; i++)
+    std::memset(dobj[i],'\0',sizeof(dobj[0][0]) * world_w);
+  std::memset(od,'\0',sizeof(ObjData) * opt_objects);
+  for(i=0;i<opt_objects;i++)
     od[i].x = od[i].y = -1;
 }
 
@@ -11465,7 +12418,7 @@ void load_obj()
     } else {
         x = decimal_load(3,&p);
         y = decimal_load(3,&p);
-        if(x < 0 || x > MAX_X - 1 || y < 0 || y > MAX_Y - 1)
+        if(x < 0 || x > world_w - 1 || y < 0 || y > world_h - 1)
             continue;
     }
 
@@ -11496,7 +12449,7 @@ int save_obj()
   if ((fp = efopen("phi.od", "wb")) == nullptr)
     return(-1);
 
-  for (i = 0; i < MAX_OBJECTS; i++) {
+  for (i = 0; i < opt_objects; i++) {
     if (od[i].gname != nullptr) {
       if (od[i].x < 0) {
           snprintf(buf,sizeof(buf),":O --- --- %-15s  %c",od[i].gname,
@@ -11538,10 +12491,10 @@ int search_obj(int s,char *p)
 {
     int i;
 
-    for(i=s;i<MAX_OBJECTS;i++)
+    for(i=s;i<opt_objects;i++)
         if (od[i].id != nullptr && !std::strncmp(od[i].id,p,32))
             break;
-    return (i<MAX_OBJECTS ? i : -1);
+    return (i<opt_objects ? i : -1);
 }
 
 /* オブジェを移動させる   */
