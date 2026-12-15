@@ -931,6 +931,7 @@ void   mapdata_view_copy(MapData *dst, const MapData *src, int cells);
 struct SceneActor {
   int active;
   int x, y, d;
+  int debu; /* 1 = 32x32 (デブ) 表示 '*', 0 = 通常 '#' */
   char id[32];
   char name[64];
   char gname[16];

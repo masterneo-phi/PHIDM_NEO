@@ -538,7 +538,7 @@ void   print_m57(int n, int f)
       snprintf(buf.data(), buf.size(),
         "#m57 O C%04x:%01i %01i %c %-31s 00 %-15s %c %02x %06x \n",
         0x6000 + ai, sx, sy, rdc[(4 + a->d - cmr) & 3], a->name,
-        a->gname, '#', 0, 0);
+        a->gname, a->debu ? '*' : '#', 0, 0);
       if (need_check || last_npc_num[n] <= k ||
           std::strcmp(last_npc[n][k] + 6, buf.data() + 6)) {
         need_check = 1;

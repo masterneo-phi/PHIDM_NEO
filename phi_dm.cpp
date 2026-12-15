@@ -1941,7 +1941,9 @@ void edge_synth_graphic(int code, int axis, const char **gname, char *dir)
 }
 
 /* ---- 幻影ビュー (PHIDM NEO extension) ----
- * 動作72 "on x y [D] [flags]" / "cam x y [D]" / "actor id x y D gname 名前" /
+ * 動作72 "on x y [D] [flags]" / "cam x y [D]" /
+ * "actor id x y D[D] gname [名前]" (向きの後ろの D は phi.od の
+ * SD と同じ 32x32 デブ表示。名前省略時は名前表示なし) /
  * "move id x y [D]" / "walk id NESW..." / "dir id D" / "say id 文" /
  * "delactor id" / "stamp x y ##" / "unstamp x y" / "off"。
  * flags は chr/obj/item/omni/self の空白区切り (既定は全部隠す)。
@@ -2194,6 +2196,7 @@ void scene_action(int n, const char *arg)
         return;
       a->x = x; a->y = y;
       a->d = scene_parse_dir(ds, 2);
+      a->debu = (ds[1] == 'D' || ds[1] == 'd');
       std::strncpy(a->gname, gname, sizeof(a->gname) - 1);
       a->gname[sizeof(a->gname) - 1] = '\0';
       std::strncpy(a->name, p, sizeof(a->name) - 1);
@@ -2799,7 +2802,8 @@ void   print_map(int n, int f)
         continue;
       snprintf(buf, sizeof(buf),
         "#map C%02i:%01i %01i %c %-31s 00 %-15s %c %02x \n",
-        k, sx, sy, kRdc[(4 + a->d - vd) & 3], a->name, a->gname, '#', 0);
+        k, sx, sy, kRdc[(4 + a->d - vd) & 3], a->name, a->gname,
+        a->debu ? '*' : '#', 0);
       if (need_check || last_npc_num[n] <= k ||
           std::strcmp(last_npc[n][k] + 6, buf + 6)) {
         need_check = 1;

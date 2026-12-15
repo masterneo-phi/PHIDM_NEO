@@ -1051,8 +1051,12 @@ Lua からも dm.fx.text(pos, size, dur, text) のように同じ演出が
                                 obj (実オブジェ表示) item (床アイテム表示)
                                 omni (壁遮蔽なし) self (自分の姿を中心に表示)
           "cam x y [D] [flags]" カメラ移動 (場面転換)
-          "actor id x y D gname 名前"
-                                仮想アクターを置く (最大16。名前は残り全部)
+          "actor id x y D[D] gname [名前]"
+                                仮想アクターを置く (最大16。名前は残り全部。
+                                向きの後ろに D を付けると、phi.od の SD と
+                                同じ 32x32 (デブ) 表示になります。名前を省略
+                                すると名前は表示されず、say も名前なしに
+                                なります)
           "move id x y [D]"     アクターを瞬間移動
           "walk id NESW..."     アクターを経路どおり歩かせる (3tickに1マス)
           "dir id D"            アクターの向き変更
