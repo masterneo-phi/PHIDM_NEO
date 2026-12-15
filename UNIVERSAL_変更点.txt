@@ -9,7 +9,7 @@ Skill/NoSkill・日本語/英語・makeopts 項目・NPC/オブジェクト数�
 加えて、通常DM・Kuzu・Guran の3変種の違い (技表と数値) も、
 ビルドし直さずに世界フォルダの phi.variant で定義できます。Gateway と
 World Mediation は特殊DMのため対象外です (別パッケージのまま)。
-バージョン表記 (%ver) は v2.6.0 で、変種に応じて
+バージョン表記 (%ver) は v2.6.0 Uni で、変種に応じて
 /*color=blue*/'KUZU ppoi'/*.*/ や
 /*color=green*/'Rogue&Gifu 技強化版'/*.*/ が付き、実行時の設定に
 応じて末尾に (No Skill) / (English) が付きます。
