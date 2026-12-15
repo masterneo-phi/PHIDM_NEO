@@ -1562,6 +1562,22 @@ int    move_check(int n, int x, int y)
     if (sg_check(n)
   || k >= opt_onespace)
       return (0);
+  /* 境界通行: 現在位置から隣接セルへの境界を見る。AI が
+   * 渡れない境界へ向かい続けないための事前判定で、最終判定は
+   * move_chr 側でも行う。2x2 敵は占有 4 マス全ての遷移を見る。 */
+  if (std::abs(x - cd[n].x) + std::abs(y - cd[n].y) == 1) {
+    if (chr_big(n)) {
+      int bi;
+
+      for (bi = 0; bi < 4; bi++)
+        if (edge_blocked_kind(n, cd[n].x + BIG_OFF[bi][0],
+                              cd[n].y + BIG_OFF[bi][1],
+                              x + BIG_OFF[bi][0], y + BIG_OFF[bi][1]))
+          return (0);
+    } else if (edge_blocked_kind(n, cd[n].x, cd[n].y, x, y)) {
+      return (0);
+    }
+  }
   if (TCN_PASSWALL(n))
     return (1);
   switch (cd[n].type) {
@@ -1593,6 +1609,8 @@ int enemy_check(int n, int m)
 
   if (n == m)
     return (0);
+  if (scene_active(m))
+    return (0); /* 幻影ビュー中は敵の対象にならない */
   if (CN_GASIFY(m) >= 60)
     return (0);
   if(m==cd[n].angry) return(1);

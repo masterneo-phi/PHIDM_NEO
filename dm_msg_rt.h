@@ -382,6 +382,18 @@
 #define DMM_GO_NO_JP "%dm > 進めません. \n"
 #define DMM_GO_NO_EN "%dm > Can not go. \n"
 #define DMM_GO_NO ((char *)(opt_lang_en ? DMM_GO_NO_EN : DMM_GO_NO_JP))
+#define DMM_EDGE_CLIFF_JP "%dm > 崖があって進めません. \n"
+#define DMM_EDGE_CLIFF_EN "%dm > A cliff blocks the way. \n"
+#define DMM_EDGE_CLIFF ((char *)(opt_lang_en ? DMM_EDGE_CLIFF_EN : DMM_EDGE_CLIFF_JP))
+#define DMM_EDGE_FENCE_JP "%dm > 柵があって進めません. \n"
+#define DMM_EDGE_FENCE_EN "%dm > A fence blocks the way. \n"
+#define DMM_EDGE_FENCE ((char *)(opt_lang_en ? DMM_EDGE_FENCE_EN : DMM_EDGE_FENCE_JP))
+#define DMM_EDGE_BARRIER_JP "%dm > バリアーがあって進めません. \n"
+#define DMM_EDGE_BARRIER_EN "%dm > A barrier blocks the way. \n"
+#define DMM_EDGE_BARRIER ((char *)(opt_lang_en ? DMM_EDGE_BARRIER_EN : DMM_EDGE_BARRIER_JP))
+#define DMM_EDGE_ONEWAY_JP "%dm > ここからは登れません. \n"
+#define DMM_EDGE_ONEWAY_EN "%dm > You can not climb up here. \n"
+#define DMM_EDGE_ONEWAY ((char *)(opt_lang_en ? DMM_EDGE_ONEWAY_EN : DMM_EDGE_ONEWAY_JP))
 #define DMM_TRANS_SELECT_JP "%dm > 移動先を選択して下さい. \n"
 #define DMM_TRANS_SELECT_EN "%dm > Input destination number. \n"
 #define DMM_TRANS_SELECT ((char *)(opt_lang_en ? DMM_TRANS_SELECT_EN : DMM_TRANS_SELECT_JP))

@@ -685,6 +685,9 @@ void   load_mesg(int n)
       case 3:                         /* 3 : 拡張"z" FX (PHIDM NEO extension) */
           fx_send_payload(n, msgd[i].data.mesg);
           break;
+      case 6:                         /* 6 : 拡張"v" 幻影ビュー (PHIDM NEO extension) */
+          scene_action(n, msgd[i].data.mesg);
+          break;
       case 4:                         /* 4 : 拡張"y" Yes/No選択 (PHIDM NEO extension, from MRDM) */
           if (msgd[i].data.mesg != nullptr) {
             dmprintf(n, 0, message.data(), message.size(), msgd[i].data.mesg);
@@ -4683,7 +4686,7 @@ void   load_td_swt()
       msgd[rmdn].orgn = decimal_load(4, &p); /* add for used boid number bug 20041117 */
       msgd[rmdn].next = decimal_load(4, &p);
       msgd[rmdn].wait = decimal_load(4, &p);
-      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z') && (*p != 'y') && (*p != 's')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */ /* y/s: 選択拡張 (PHIDM NEO extension, from MRDM) */
+      while ((*p != '\0') && (*p != '\"') && (*p != 'x') && (*p != 'f') && (*p != 'z') && (*p != 'y') && (*p != 's') && (*p != 'v')) /* psp3 */ /* add flag 20000522 */ /* z: FX extension (PHIDM NEO) */ /* y/s: 選択拡張 (PHIDM NEO extension, from MRDM) */
   p++;
       if (*p == '\"') {
   p++;
@@ -4717,6 +4720,17 @@ void   load_td_swt()
     p++;
     SKIP_SPACE(p);
     msgd[rmdn].type = 3;                     /* 拡張フラグ3: 残り全部が FX ペイロード */
+    CPYSTR(buf2, p);
+    l = std::strlen(buf2);
+    while (l > 0 && (buf2[l - 1] == '\n' || buf2[l - 1] == '\r'
+                     || buf2[l - 1] == ' ' || buf2[l - 1] == '\t'))
+      buf2[--l] = '\0';
+    msgd[rmdn].data.mesg = findstr(buf2);
+  }
+  else if (*p == 'v') {                         /* :A拡張 幻影ビュー (PHIDM NEO extension) */
+    p++;
+    SKIP_SPACE(p);
+    msgd[rmdn].type = 6;
     CPYSTR(buf2, p);
     l = std::strlen(buf2);
     while (l > 0 && (buf2[l - 1] == '\n' || buf2[l - 1] == '\r'
@@ -5194,6 +5208,7 @@ void   load_td_swt()
       case 68:    /* FX スイッチ (PHIDM NEO extension) */
       case 69:    /* FX スイッチ: 効果音 (PHIDM NEO extension) */
       case 70:    /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+      case 72:    /* 幻影ビュー (PHIDM NEO extension) */
   SKIP_SPACE(p);
   if (*p == '\"') {
     p++;
@@ -5586,6 +5601,8 @@ void mapdata_clear(MapData *d)
   d->surface = 0;
   d->area = 0;
   d->height = 0;
+  d->edge_r = 0;
+  d->edge_d = 0;
 #ifdef AREA_SUB
   d->area_sub = 0;
 #endif
@@ -5599,6 +5616,8 @@ void mapdata_copy(MapData *dst, const MapData *src)
   dst->surface = src->surface;
   dst->area = src->area;
   dst->height = src->height;
+  dst->edge_r = src->edge_r;
+  dst->edge_d = src->edge_d;
 #ifdef AREA_SUB
   dst->area_sub = src->area_sub;
 #endif
@@ -5611,7 +5630,8 @@ void mapdata_copy(MapData *dst, const MapData *src)
 int mapdata_equal(const MapData *a, const MapData *b)
 {
   if (a->tip != b->tip || a->surface != b->surface ||
-      a->area != b->area || a->height != b->height)
+      a->area != b->area || a->height != b->height ||
+      a->edge_r != b->edge_r || a->edge_d != b->edge_d)
     return 0;
 #ifdef AREA_SUB
   if (a->area_sub != b->area_sub)
@@ -5752,6 +5772,144 @@ void alloc_world_map()
   }
 }
 
+
+/* ===== 境界通行 (PHIDM NEO extension) =====
+ * phi.dd / phi.ddx の末尾行:
+ *   :E x y D K [n]
+ *   x y = 座標、D = 境界の向き (N/E/S/W)、K = 種類、n = 連続数
+ *   (境界と直交する向きへ n マス分繰り返す。E/W 境界は南へ、
+ *    N/S 境界は東へ)。
+ *   K: '=' 崖、'f' 柵、'.' 対モンスター、'!' 対知的生物、
+ *      'a' アストラル体除く全て、'>' 一方通行崖 (D の向きへだけ
+ *      通れる)、'0' / '-' 境界を消す。
+ * 境界は東境界 (edge_r) と南境界 (edge_d) の持ち主マスに正規化して
+ * 保持するので、どちらの側から書いても同じ境界になる。
+ * extension_only の時は拡張エリア (FF_EXTENSION) の持ち主マスだけ
+ * 適用する (地形の phi.ddx 置き換えと同条件)。
+ */
+static void load_edge_line(char *buf, int extension_only)
+{
+  char *p = buf + 2;
+  int x = decimal_load_arbitrarily(&p);
+  int y = decimal_load_arbitrarily(&p);
+  char d, k;
+  int count = 1, kind = 0, oneway = 0, code, i;
+
+  if (x < 0 || y < 0)
+    return;
+  SKIP_SPACE(p);
+  d = *p;
+  if (d)
+    p++;
+  SKIP_SPACE(p);
+  k = *p;
+  if (k)
+    p++;
+  SKIP_SPACE(p);
+  if (*p >= '0' && *p <= '9')
+    count = decimal_load_arbitrarily(&p);
+  if (count < 1)
+    count = 1;
+  if (count > 4096)
+    count = 4096;
+  switch (k) {
+  case '=': kind = EDGE_CLIFF; break;
+  case 'f': kind = EDGE_FENCE; break;
+  case '.': kind = EDGE_MONSTER; break;
+  case '!': kind = EDGE_INTELLIGENT; break;
+  case 'a': kind = EDGE_ASTRAL; break;
+  case '>':
+    kind = EDGE_CLIFF;
+    oneway = (d == 'E' || d == 'S') ? EDGE_ONEWAY_FWD : EDGE_ONEWAY_BACK;
+    break;
+  case '0':
+  case '-': kind = 0; break;
+  default: return;
+  }
+  code = kind | oneway;
+  for (i = 0; i < count; i++) {
+    int ox, oy, axis;
+
+    if (d == 'E' || d == 'W') {
+      axis = 0;
+      ox = (d == 'E') ? x : x - 1;
+      oy = y + i;
+    } else if (d == 'S' || d == 'N') {
+      axis = 1;
+      ox = x + i;
+      oy = (d == 'S') ? y : y - 1;
+    } else {
+      return;
+    }
+    if (ox < 0 || ox >= world_w || oy < 0 || oy >= world_h)
+      continue;
+    if (extension_only && !(fld[map[oy][ox].area].flag & FF_EXTENSION))
+      continue;
+    if (axis == 0)
+      map[oy][ox].edge_r = (unsigned char)code;
+    else
+      map[oy][ox].edge_d = (unsigned char)code;
+  }
+}
+
+/* save_dd の末尾へ :E 行を書き戻す。これを怠ると保存のたびに
+ * 全境界が消える。同じコードの連続は n でまとめる。 */
+static void save_edge_lines(FILE *fp, int w, int h)
+{
+  int x, y;
+
+  for (y = 0; y < h; y++) { /* 南境界: 行ごとに東へ連続 */
+    x = 0;
+    while (x < w) {
+      int code = map[y][x].edge_d;
+      int x0, n;
+
+      if (!code) {
+        x++;
+        continue;
+      }
+      x0 = x;
+      while (x < w && map[y][x].edge_d == code)
+        x++;
+      n = x - x0;
+      if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+          (code & EDGE_ONEWAY_BACK))
+        fprintf(fp, ":E %03d %03d N > %d\n", x0, y + 1, n);
+      else if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+               (code & EDGE_ONEWAY_FWD))
+        fprintf(fp, ":E %03d %03d S > %d\n", x0, y, n);
+      else
+        fprintf(fp, ":E %03d %03d S %c %d\n", x0, y,
+                edge_wire_char(code, 1), n);
+    }
+  }
+  for (x = 0; x < w; x++) { /* 東境界: 列ごとに南へ連続 */
+    y = 0;
+    while (y < h) {
+      int code = map[y][x].edge_r;
+      int y0, n;
+
+      if (!code) {
+        y++;
+        continue;
+      }
+      y0 = y;
+      while (y < h && map[y][x].edge_r == code)
+        y++;
+      n = y - y0;
+      if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+          (code & EDGE_ONEWAY_BACK))
+        fprintf(fp, ":E %03d %03d W > %d\n", x + 1, y0, n);
+      else if ((code & EDGE_KIND_MASK) == EDGE_CLIFF &&
+               (code & EDGE_ONEWAY_FWD))
+        fprintf(fp, ":E %03d %03d E > %d\n", x, y0, n);
+      else
+        fprintf(fp, ":E %03d %03d E %c %d\n", x, y0,
+                edge_wire_char(code, 0), n);
+    }
+  }
+}
+
 void   load_dd()
 {
   int    x, y;
@@ -5834,6 +5992,8 @@ void   load_dd()
   for (y = 0; y < world_h; y++)
     for (x = 0; x < world_w; x++) {
       map[y][x].tip = (T_MWALL | T_ROOF);
+      map[y][x].edge_r = 0;
+      map[y][x].edge_d = 0;
 #if MAX_OBJECTS > 0
       dobj[y][x] = 0;
 #endif
@@ -5861,6 +6021,10 @@ void   load_dd()
   while(1) {
     if (efgets(buf.data(), buf.size(), fp) == nullptr)
       break;
+    if (*buf.data() == ':' && buf[1] == 'E') {
+      load_edge_line(buf.data(), 0);
+      continue;
+    }
     if (*buf.data() != ':' || buf[1] != 'T')
       continue;
     p = buf.data()+2;
@@ -6391,6 +6555,18 @@ void   extension_dd(int n)
 
   if ((fp = efopen("phi.ddx", "rb")) == nullptr)
     return;
+  /* 境界通行: phi.ddx の :E 行で置き換えるため、拡張エリアの
+   * 持ち主マスの境界を先に消す (行を消せば境界も消える)。 */
+  {
+    int ex, ey;
+
+    for (ey = 0; ey < world_h; ey++)
+      for (ex = 0; ex < world_w; ex++)
+        if (fld[map[ey][ex].area].flag & FF_EXTENSION) {
+          map[ey][ex].edge_r = 0;
+          map[ey][ex].edge_d = 0;
+        }
+  }
   for (y = 0; y < world_h-1; y++) {
     if (efgets(buf2.data(), MAX_X * 2 + 2, fp) == nullptr)
       break;
@@ -6413,6 +6589,10 @@ void   extension_dd(int n)
   while(1) {
     if (efgets(buf.data(), buf.size(), fp) == nullptr)
       break;
+    if (*buf.data() == ':' && buf[1] == 'E') {
+      load_edge_line(buf.data(), 1);
+      continue;
+    }
     if (*buf.data() != ':' || buf[1] != 'T')
       continue;
     p = buf.data()+2;
@@ -6774,6 +6954,7 @@ int    save_dd()
       }
     }
   }
+  save_edge_lines(fp, world_w, world_h);
   efclose(fp);
 #ifdef DEBUG
   snprintf(debug_buf,sizeof(debug_buf),"save_dd complete");
@@ -8795,6 +8976,9 @@ int   load_switch(int n, int sx, int sy, int f)
     case 70:    /* FX: BGM変更 (PHIDM NEO extension) */
       fx_switch_action(n, 70, swtd[cn][lpt++].dp);
       break;
+    case 72:    /* 幻影ビュー (PHIDM NEO extension) */
+      scene_action(n, swtd[cn][lpt++].dp);
+      break;
     case 16:         /* 特殊範囲メッセージ added by Qajin 20000102 */
       switch (swtd[cn][lpt++].di) {
         case 0:
@@ -10372,6 +10556,7 @@ void   str_gc()
   case 68:  /* FX スイッチ (PHIDM NEO extension) */
   case 69:  /* FX スイッチ: 効果音 (PHIDM NEO extension) */
   case 70:  /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+  case 72:  /* 幻影ビュー (PHIDM NEO extension) */
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;
     }
@@ -10419,7 +10604,7 @@ void   str_gc()
   /* add for quick message search 20030501 */
   for(i=0;i<msgn;i++) {
     if(msgd[i].type == 0 || msgd[i].type == 3
-      || msgd[i].type == 4 || msgd[i].type == 5) {
+      || msgd[i].type == 4 || msgd[i].type == 5 || msgd[i].type == 6) {
       /* type 4/5 は :A 拡張 (y=Yes/No, s=選択肢) で data.mesg に文字列を持つので、
          マークしないと str_gc のたびに解放されて表示時に宙ぶらりんになる */
       if ((dp = msgd[i].data.mesg) != nullptr) {

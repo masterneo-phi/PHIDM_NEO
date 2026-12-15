@@ -183,6 +183,30 @@ int func_analyze_ex(int n, char *p)
                     print_map(n, 0);
                 }
                 /* 1 でなければ何もしない。 */
+            } else if (std::strcmp(property.data(), "edge") == 0) {
+                if (std::strcmp(value.data(), "1") == 0) {
+                    /* 境界通行 (PHIDM NEO extension)。申告クライアント
+                     * へだけ #m57 E / #m121 E 行を送り、未申告の
+                     * クライアント (Philly 等) には合成オブジェで
+                     * 境界を見せる (big と同じ申告方式)。申告直後に
+                     * 地図を描き直して合成オブジェを境界行へ切り替える */
+                    cd[n].modef |= MD_EDGE;
+                    check_write(n, "#ex-switch edge=1\n");
+                    reflesh_last_map[n] = 1;
+                    print_map(n, 0);
+                }
+                /* 1 でなければ何もしない。 */
+            } else if (std::strcmp(property.data(), "scene") == 0) {
+                if (std::strcmp(value.data(), "1") == 0) {
+                    /* 幻影ビュー通知の申告。申告クライアントへだけ
+                     * #fx scene on/off を送り、オートマッピング記録
+                     * 抑止と自分合成の抑止に使う。地図自体は通常
+                     * プロトコルなので未申告でも表示される。 */
+                    cd[n].modef |= MD_SCENE;
+                    check_write(n, "#ex-switch scene=1\n");
+                    if (scene_active(n))
+                        check_write(n, "#fx scene on\n");
+                }
             } else if (std::strcmp(property.data(), "job") == 0) {
                 if (std::strcmp(value.data(), "1") == 0) {
                     cd[n].modef |= MD_JOB;

@@ -135,8 +135,10 @@ static int is_visible11(int dx, int dy)
 
 void   set_view11(int n)
 {
-  cmr11 = (cd[n].modef & MD_M57SOLID ? 0 : cd[n].d);
-  const int blind = TCN_BLIND(n);
+  int vox, voy, vd;
+  scene_origin(n, &vox, &voy, &vd);
+  cmr11 = (cd[n].modef & MD_M57SOLID ? 0 : vd);
+  const int blind = scene_active(n) ? 0 : TCN_BLIND(n);
   const ScanOrder *scan;
   if ((cd[n].modef & MD_M57SOLID) || chr_pos_psp_compati) {
       scan = &scan_solid();
@@ -151,15 +153,20 @@ void   set_view11(int n)
       const int ox = scan->x[i];
       const int oy = scan->y[i];
 
-      const int xx = cd[n].x + px[cmr11] * oy - py[cmr11] * ox;
-      const int yy = cd[n].y + py[cmr11] * oy + px[cmr11] * ox;
+      const int xx = vox + px[cmr11] * oy - py[cmr11] * ox;
+      const int yy = voy + py[cmr11] * oy + px[cmr11] * ox;
 
       if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h) {
         UNSEE11(oy + sp11, ox + kCenter);
         continue;
       }
-      if (is_visible11(ox, oy)) {
+      if (scene_flag(n, SCENE_OMNI) || is_visible11(ox, oy)) {
         mapdata_copy(&(view11[oy + sp11][ox + kCenter]), &(map[yy][xx]));
+        edge_view_transform(&(view11[oy + sp11][ox + kCenter]), xx, yy, cmr11);
+        if (blind < 0 && i) { /* 霧の向こうの境界は漏らさない */
+          view11[oy + sp11][ox + kCenter].edge_r = 0;
+          view11[oy + sp11][ox + kCenter].edge_d = 0;
+        }
 
   /* 2x2 の大きな敵は、'B' 対応を申告したクライアントには基準マスのセルだけに残す (他の体のマスからは
      消す)。未申告のクライアント (Philly 等) には体の4マスそれぞれに敵がいるように送り、占有範囲を見た目と一致させる。 */
@@ -169,8 +176,10 @@ void   set_view11(int n)
         (cd[n].modef & MD_BIG))
       view11[oy + sp11][ox + kCenter].chr[ci] = 0;
   }
+        scene_adjust_cell(n, xx, yy, &(view11[oy + sp11][ox + kCenter]));
         view11[oy + sp11][ox + kCenter].tip &= ~T_ITEM7;
-        view11[oy + sp11][ox + kCenter].tip |= flooritemtype(xx, yy) << 8;
+        if (!scene_active(n) || scene_flag(n, SCENE_SHOW_ITEM))
+          view11[oy + sp11][ox + kCenter].tip |= flooritemtype(xx, yy) << 8;
         if (blind > 0 && (map[yy][xx].tip & TMASK) == T_MIST) {
             view11[oy + sp11][ox + kCenter].tip = (map[yy][xx].tip & TCLEAR) | T_SPACE;
         } else if (blind < 0 && i) {	/* 盲目でも立ち位置は見える */
@@ -215,6 +224,8 @@ void   print_m121(int n, int f)
   static std::array<std::array<char *, 3>, MAX_NTTYS> last_mapset{};
   int need_check;
   int k;
+  int vox, voy, vd;
+  scene_origin(n, &vox, &voy, &vd);
 #if MAX_OBJECTS > 0
   static std::array<int, MAX_NTTYS> obj_start_num{};
 #endif
@@ -246,13 +257,13 @@ void   print_m121(int n, int f)
 
 #if MAX_OBJECTS > 0
   /* 背景オブジェ。 */
-  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC; y--)
+  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC && (!scene_active(n) || scene_flag(n, SCENE_SHOW_OBJ)); y--)
     for (int x = -5; x <= 5 && k < MAX_PRINT_NPC; x++) {
       if (view11[y + sp11][x + 5].tip == T_UNKNOWN)
          continue;
 
-      const int xx = cd[n].x + px[cmr11] * y - py[cmr11] * x;
-      const int yy = cd[n].y + py[cmr11] * y + px[cmr11] * x;
+      const int xx = vox + px[cmr11] * y - py[cmr11] * x;
+      const int yy = voy + py[cmr11] * y + px[cmr11] * x;
 
       const int obj = dobj[yy][xx] - 1;
       if (obj < 0)
@@ -320,7 +331,73 @@ void   print_m121(int n, int f)
       }
     }
 
+
+  /* 幻影ビュー: 仮想アクターをキャラ行として合成する */
+  if (scene_active(n)) {
+    for (int ai = 0; ai < SCENE_MAX_ACTORS && k < MAX_PRINT_NPC; ai++) {
+      SceneActor *a = &(scene_view[n].actors[ai]);
+      int sx, sy;
+      if (!scene_actor_screen(n, ai, cmr11, sp11, 5, 11, &sx, &sy))
+        continue;
+      if (view11[10 - sy][sx].tip == T_UNKNOWN)
+        continue;
+      snprintf(buf.data(), buf.size(),
+        "#m121 O C%04x:%01i %01i %c %-31s 00 %-15s %c %02x %06x \n",
+        0x6000 + ai, sx, sy, rdc[(4 + a->d - cmr11) & 3], a->name,
+        a->gname, '#', 0, 0);
+      if (need_check || last_npc_num[n] <= k ||
+          std::strcmp(last_npc[n][k] + 6, buf.data() + 6)) {
+        need_check = 1;
+        CPYSTR(last_npc[n][k], buf.data());
+      }
+      k++;
+    }
+  }
+
 #if MAX_OBJECTS > 0
+  /* 境界通行: 未申告クライアント (Philly 等) には境界を合成
+   * オブジェで見せる。実オブジェのあるマスは重ねず省く (理由
+   * メッセージは出る)。キャラ行の後・obj_start_num 確定前に
+   * 入れるので、エフェクト再描画で上書きされない。 */
+  if (!(cd[n].modef & MD_EDGE)) {
+    for (int sy = 0; sy < 11 && k < MAX_PRINT_NPC; sy++)
+      for (int sx = 0; sx < 11 && k < MAX_PRINT_NPC; sx++) {
+        const MapData *cell = &(view11[10 - sy][sx]);
+        int ox, oy, xx, yy, robj, axis;
+
+        if (cell->tip == T_UNKNOWN)
+          continue;
+        ox = sx - 5;
+        oy = (10 - sy) - sp11;
+        xx = vox + px[cmr11] * oy - py[cmr11] * ox;
+        yy = voy + py[cmr11] * oy + px[cmr11] * ox;
+        if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h)
+          continue;
+        robj = dobj[yy][xx] - 1;
+        if (robj >= 0 && od[robj].gname != nullptr &&
+            !(od[robj].dir & OD_EFFECT))
+          continue;
+        for (axis = 0; axis < 2 && k < MAX_PRINT_NPC; axis++) {
+          int code = axis ? cell->edge_d : cell->edge_r;
+          const char *gname;
+          char gdir;
+
+          if (!code)
+            continue;
+          edge_synth_graphic(code, axis, &gname, &gdir);
+          snprintf(buf.data(), buf.size(),
+                   "#m121 O B%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+                   0x8000 | (axis << 14) | ((yy & 0x7f) << 7) | (xx & 0x7f),
+                   sx, sy, gdir, "", gname, '*', OT_STATUE);
+          if (need_check || last_npc_num[n] <= k ||
+              std::strcmp(last_npc[n][k] + 6, buf.data() + 6)) {
+            need_check = 1;
+            CPYSTR(last_npc[n][k], buf.data());
+          }
+          k++;
+        }
+      }
+  }
   obj_start_num[n] = k;
   } else {
     k = obj_start_num[n];
@@ -333,13 +410,13 @@ void   print_m121(int n, int f)
 
 #if MAX_OBJECTS > 0
   /* エフェクトオブジェ。 */
-  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC; y--)
+  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC && !scene_active(n); y--)
     for (int x = -5; x <= 5 && k < MAX_PRINT_NPC; x++) {
       if (view11[y + sp11][x + 5].tip == T_UNKNOWN)
          continue;
 
-      const int xx = cd[n].x + px[cmr11] * y - py[cmr11] * x;
-      const int yy = cd[n].y + py[cmr11] * y + px[cmr11] * x;
+      const int xx = vox + px[cmr11] * y - py[cmr11] * x;
+      const int yy = voy + py[cmr11] * y + px[cmr11] * x;
 
       const int obj = dobj[yy][xx] - 1;
       if (obj < 0)
@@ -407,7 +484,7 @@ void   print_m121(int n, int f)
 
   /* 行頭 "#m121 M %c %08lx:" は 19 バイト。セルは 2 バイトずつ、
    * 行ごとに 22 バイトで 242 バイト。末尾に " \n" を付ける。 */
-  snprintf(buf.data(), buf.size(), "#m121 M %c %08lx:", dc[cd[n].d], std::time(nullptr) + tslide * 60 * 60);
+  snprintf(buf.data(), buf.size(), "#m121 M %c %08lx:", dc[(cd[n].modef & MD_M57SOLID) ? cd[n].d : vd], std::time(nullptr) + tslide * 60 * 60);
   for (int y = 0; y < 11; y++)
     for (int x = 0; x < 11; x++) {
       dd_m57(buf.data() + 19 + y * 22 + x * 2, &(view11[10 - y][x]), 0x8);
@@ -434,20 +511,46 @@ void   print_m121(int n, int f)
     check_write(n, buf.data());
   }
 
+
+  /* 境界通行: 申告クライアントへだけ境界行を送る。セル順は
+   * M 行と同じで、1 セル 2 文字 (画面右境界、画面下境界)。
+   * 全て 0 でも送り、クライアント側の保持を確実に消す。 */
+  if (cd[n].modef & MD_EDGE) {
+    char *ep = buf.data();
+
+    std::memcpy(ep, "#m121 E ", 8);
+    ep += 8;
+    for (int y = 0; y < 11; y++)
+      for (int x = 0; x < 11; x++) {
+        const MapData *ed = &(view11[10 - y][x]);
+
+        if (ed->tip == T_UNKNOWN) {
+          *ep++ = '0';
+          *ep++ = '0';
+        } else {
+          *ep++ = edge_wire_char(ed->edge_r, 0);
+          *ep++ = edge_wire_char(ed->edge_d, 1);
+        }
+      }
+    *ep++ = '\n';
+    *ep = '\0';
+    check_write(n, buf.data());
+  }
+
   for (k = 0; k < last_npc_num[n]; k++)
     check_write(n, last_npc[n][k]);
 
   snprintf(buf.data(), buf.size(), "#m121 .\n");
   check_write(n, buf.data());
 
-  if (map[cd[n].y][cd[n].x].tip & T_MESSAGE) {
+  if (!scene_active(n) && (map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
     if (f & MD_BOARD) {
       dmcheck_write(n, DMM_LIST_BOARD);
       load_sd(n, cd[n].x, cd[n].y, 'T', 1);
       list_board(n, 1);
     }
   }
-  if (map[cd[n].y][cd[n].x].tip & (T_ITEM | T_TRAP)) {
+  if (!scene_active(n) && (map[cd[n].y][cd[n].x].tip & (T_ITEM | T_TRAP))) {
     if (f & MD_FLOORITEM) {
       dmcheck_write(n, DMM_LIST_ITEM);
       list_item(n, 1);

@@ -17,7 +17,7 @@ extern int    opt_lang_en;
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.5.4 Universal /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.6.0 /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -773,7 +773,21 @@ extern int    opt_lang_en;
 #define MD_FASTMOVE     0x200  /* 高速移動 (fastmove) 対応 (PHIDM NEO extension) */
 #define MD_PET          0x400  /* ペット (#ex-pet) 対応 (PHIDM NEO extension) */
 #define MD_JOB          0x800  /* 職業・性別 (#ex-job) 対応 (PHIDM NEO extension) */
-#define MD_BIG          0x1000 /* 2x2 大きさ印 'B' 対応 (PHIDM NEO extension) */
+#define MD_BIG          0x1000
+#define MD_EDGE 0x2000 /* 境界通行の申告 (#ex-switch edge=1) */
+#define MD_SCENE 0x4000 /* 幻影ビュー通知の申告 (#ex-switch scene=1) */
+
+/* 境界通行の種類 (MapData.edge_r / edge_d の下位 3 ビット) */
+#define EDGE_NONE        0
+#define EDGE_CLIFF       1 /* 崖 */
+#define EDGE_MONSTER     2 /* バリアー (対モンスター) */
+#define EDGE_INTELLIGENT 3 /* バリアー (対知的生物) */
+#define EDGE_ASTRAL      4 /* バリアー (アストラル体除く全て) */
+#define EDGE_FENCE       5 /* 柵・カウンター */
+#define EDGE_KIND_MASK   0x07
+#define EDGE_ONEWAY_FWD  0x08 /* 一方通行: +軸 (東/南) へだけ通れる */
+#define EDGE_ONEWAY_BACK 0x10 /* 一方通行: -軸 (西/北) へだけ通れる */
+#define EDGE_ONEWAY_MASK 0x18 /* 2x2 大きさ印 'B' 対応 (PHIDM NEO extension) */
 
 typedef struct md_t {
   char  *spell;     /* 呪文 */
@@ -877,6 +891,8 @@ typedef struct maps {
   unsigned short int tip;    /* 地形データ */
   unsigned char  surface;
   unsigned char  area;
+  unsigned char edge_r; /* 境界通行: 東境界 (視界コピーでは画面右) */
+  unsigned char edge_d; /* 境界通行: 南境界 (視界コピーでは画面下) */
   signed char    height;  /* 高さ -1..3 (0=通常) PHIDM NEO v1.13 */
 #ifdef AREA_SUB
   unsigned char  area_sub;
@@ -899,6 +915,55 @@ int    mapdata_view_equal(const MapData *a, const MapData *b, int cells);
 void   mapdata_view_copy(MapData *dst, const MapData *src, int cells);
 #define UNSEE(n,y,x)    {mapdata_clear(&(cd[(n)].view[(y)][(x)])); cd[(n)].view[(y)][(x)].tip = T_UNKNOWN;}
 
+
+
+/* 幻影ビュー (PHIDM NEO extension): プレイヤーの実座標を動かさず、
+ * 地図送信の視点原点だけを差し替えて、別の場所の地形と仮想
+ * アクターを見せるイベント演出。状態は保存せず、切断・死亡・
+ * ゲート転送で解除する。動作72 / :A payload v から操作する。 */
+#define SCENE_SHOW_CHR   0x01 /* 実キャラを表示 (既定は隠す) */
+#define SCENE_SHOW_OBJ   0x02 /* 実オブジェを表示 (既定は隠す) */
+#define SCENE_SHOW_ITEM  0x04 /* 床アイテム表示を表示 (既定は隠す) */
+#define SCENE_OMNI       0x08 /* 壁遮蔽なし (全知) */
+#define SCENE_SHOW_SELF  0x10 /* 自分の姿を中心に表示 */
+#define SCENE_MAX_ACTORS 16
+#define SCENE_MAX_STAMPS 64
+struct SceneActor {
+  int active;
+  int x, y, d;
+  char id[32];
+  char name[64];
+  char gname[16];
+  char path[64];   /* walk の残り経路 (N/E/S/W の列) */
+  int path_pos;
+};
+struct SceneStamp {
+  int active;
+  int x, y;
+  unsigned short tip;
+  unsigned char surface;
+  signed char height;
+};
+struct SceneView {
+  int active;
+  int cam_x, cam_y, cam_d;
+  int flags;
+  int tick;
+  int chain_bound; /* チェーン中に開始: チェーン終了で自動解除 */
+  SceneActor actors[SCENE_MAX_ACTORS];
+  SceneStamp stamps[SCENE_MAX_STAMPS];
+};
+extern SceneView scene_view[MAX_NTTYS];
+int    scene_active(int n);
+int    scene_flag(int n, int flag);
+void   scene_origin(int n, int *x, int *y, int *d);
+void   scene_adjust_cell(int n, int xx, int yy, MapData *cell);
+int    scene_actor_screen(int n, int ai, int cmr, int sp, int center,
+                          int height, int *sx, int *sy);
+void   scene_action(int n, const char *arg);
+void   scene_off(int n, int send_map);
+void   scene_clear_silent(int n);
+void   scene_tick(int n);
 
 /* for variables 20010704 */
 #ifndef GVAR_MAX
@@ -1298,6 +1363,12 @@ void   set_view(int);
 void   dd_char(char *, MapData, int);
 void   print_map(int, int);
 void   print_status(int);
+int edge_code_between(int sx, int sy, int ex, int ey);
+int edge_blocked_kind(int n, int sx, int sy, int ex, int ey);
+int edge_blocks_object(int sx, int sy, int ex, int ey);
+char edge_wire_char(int code, int axis);
+void edge_view_transform(MapData *cell, int xx, int yy, int cmr);
+void edge_synth_graphic(int code, int axis, const char **gname, char *dir);
 void   move_chr(int, int, int, int, int, int);
 void   set_chr(int);
 void   clear_chr(int);

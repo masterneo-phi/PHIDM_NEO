@@ -686,6 +686,7 @@ int    main(int argc, char **argv)
 		break;
 	  }
 	  }
+	  scene_tick(n); /* 幻影ビュー: アクター歩行・解除保証 */
 	  if (cd[n].anmt > 0) /* add 20001122 */
 		cd[n].anmt--;
 	  /* bug fix 20020605 */
@@ -1587,6 +1588,7 @@ int init_connected_cd(int n)
 void   close_connect(int n)
 {
   int	 i, j;
+  scene_clear_silent(n); /* 幻影ビューは保存しない */
 
   if (n == log_send)
   	log_send = 0;
@@ -1794,19 +1796,575 @@ void   write_companion(int n, int m, char *mes, int f)
   return;
 }
 
+
+/* ===== 境界通行 (PHIDM NEO extension) =====
+ * マスとマスの境界に置く通行制限。phi.dd の :E 行で定義し、
+ * map[y][x].edge_r = 東境界、edge_d = 南境界に保持する。
+ * 視界コピー (view / view7 / view11) では画面右・画面下の境界に
+ * 向き直して入れる (edge_view_transform)。
+ * 種類は地形バリアーの考え方を境界へ持ち込んだもの:
+ *   崖・柵・アストラル除く はアストラル体と PASSWALL 以外全て遮断、
+ *   対モンスターは CT_NORMAL を通し、対知的生物は CT_NORMAL を遮断
+ *   (非 CT_NORMAL は wall_for_beast の世界設定に従う。地形 !! と同じ)。
+ * 一方通行は崖にだけ付き、許された向きは誰でも通れ、逆向きは
+ * アストラル体と PASSWALL 以外遮断する (降りられるが登れない崖)。
+ * 隣接移動の時だけ判定するので、転送・階段・テレポートは素通りする。
+ */
+static int edge_flip_oneway(int code)
+{
+  if (code & EDGE_ONEWAY_FWD)
+    return (code & ~EDGE_ONEWAY_MASK) | EDGE_ONEWAY_BACK;
+  if (code & EDGE_ONEWAY_BACK)
+    return (code & ~EDGE_ONEWAY_MASK) | EDGE_ONEWAY_FWD;
+  return code;
+}
+
+/* (sx,sy) から隣接 (ex,ey) へ渡る境界のコードを、渡る向きに
+ * 正規化して返す (一方通行 FWD = この向きに通れる)。 */
+int edge_code_between(int sx, int sy, int ex, int ey)
+{
+  if (ey == sy && ex == sx + 1) {
+    if (sx < 0 || sx >= world_w || sy < 0 || sy >= world_h)
+      return 0;
+    return map[sy][sx].edge_r;
+  }
+  if (ey == sy && ex == sx - 1) {
+    if (ex < 0 || ex >= world_w || sy < 0 || sy >= world_h)
+      return 0;
+    return edge_flip_oneway(map[sy][ex].edge_r);
+  }
+  if (ex == sx && ey == sy + 1) {
+    if (sx < 0 || sx >= world_w || sy < 0 || sy >= world_h)
+      return 0;
+    return map[sy][sx].edge_d;
+  }
+  if (ex == sx && ey == sy - 1) {
+    if (sx < 0 || sx >= world_w || ey < 0 || ey >= world_h)
+      return 0;
+    return edge_flip_oneway(map[ey][sx].edge_d);
+  }
+  return 0;
+}
+
+/* キャラ n が境界を渡れない時、種類 (一方通行の逆向きは
+ * EDGE_ONEWAY_BACK 付き) を返す。通れる時は 0。 */
+int edge_blocked_kind(int n, int sx, int sy, int ex, int ey)
+{
+  int code = edge_code_between(sx, sy, ex, ey);
+  int kind = code & EDGE_KIND_MASK;
+  int blocked = 0;
+
+  if (!kind)
+    return 0;
+  if (TCN_PASSWALL(n))
+    return 0;
+  if (code & EDGE_ONEWAY_FWD)
+    return 0; /* 一方通行の許された向き */
+  switch (kind) {
+  case EDGE_CLIFF:
+  case EDGE_FENCE:
+  case EDGE_ASTRAL:
+    blocked = (cd[n].type != CT_ASTRAL);
+    break;
+  case EDGE_MONSTER:
+    blocked = (cd[n].type != CT_NORMAL && cd[n].type != CT_ASTRAL);
+    break;
+  case EDGE_INTELLIGENT:
+    blocked = (cd[n].type == CT_NORMAL ||
+               (cd[n].type != CT_ASTRAL && wall_for_beast));
+    break;
+  }
+  if (!blocked)
+    return 0;
+  return kind | (code & EDGE_ONEWAY_BACK);
+}
+
+/* 押せるオブジェが境界を渡れないか。対モンスター境界は地形 .. と
+ * 同じくオブジェを止めない (check_pushobj_in が !! だけを見るのと対応)。 */
+int edge_blocks_object(int sx, int sy, int ex, int ey)
+{
+  int code = edge_code_between(sx, sy, ex, ey);
+  int kind = code & EDGE_KIND_MASK;
+
+  if (!kind || (code & EDGE_ONEWAY_FWD))
+    return 0;
+  return kind != EDGE_MONSTER;
+}
+
+/* 境界コードの送信文字。axis 0 = 画面右境界、1 = 画面下境界。
+ * 一方通行崖は通れる向きを矢印で示す。 */
+char edge_wire_char(int code, int axis)
+{
+  switch (code & EDGE_KIND_MASK) {
+  case EDGE_CLIFF:
+    if (code & EDGE_ONEWAY_FWD)
+      return axis ? 'v' : '>';
+    if (code & EDGE_ONEWAY_BACK)
+      return axis ? '^' : '<';
+    return '=';
+  case EDGE_MONSTER:     return '.';
+  case EDGE_INTELLIGENT: return '!';
+  case EDGE_ASTRAL:      return 'a';
+  case EDGE_FENCE:       return 'f';
+  }
+  return '0';
+}
+
+/* 視界コピーへ画面向きの境界を入れる。cmr は画面上の北の向き
+ * (solid = 0、turn = キャラの向き)。 */
+void edge_view_transform(MapData *cell, int xx, int yy, int cmr)
+{
+  int rd = (cmr + 1) & 3; /* 画面右の世界方向 */
+  int dd = (cmr + 2) & 3; /* 画面下の世界方向 */
+
+  cell->edge_r = (unsigned char)edge_code_between(xx, yy,
+                                                  xx + px[rd], yy + py[rd]);
+  cell->edge_d = (unsigned char)edge_code_between(xx, yy,
+                                                  xx + px[dd], yy + py[dd]);
+}
+
+/* 未申告クライアント (Philly 等) 向け合成オブジェのグラと向き。
+ * 既存素材 bm_gake (崖の縁の細帯) / bm_saku (柵) を使うので、
+ * クライアント側に新しいグラを用意しなくても表示される。
+ * axis 0 = 画面右境界、1 = 画面下境界。 */
+void edge_synth_graphic(int code, int axis, const char **gname, char *dir)
+{
+  int kind = code & EDGE_KIND_MASK;
+
+  if (kind == EDGE_CLIFF || kind == EDGE_ASTRAL) {
+    *gname = "bm_gake";
+    *dir = axis ? 'B' : 'L'; /* B = 下縁の帯、L = 右縁の帯 */
+  } else {
+    *gname = "bm_saku";
+    *dir = axis ? 'B' : 'R'; /* B = 横柵、R = 縦柵 */
+  }
+}
+
+/* ---- 幻影ビュー (PHIDM NEO extension) ----
+ * 動作72 "on x y [D] [flags]" / "cam x y [D]" / "actor id x y D gname 名前" /
+ * "move id x y [D]" / "walk id NESW..." / "dir id D" / "say id 文" /
+ * "delactor id" / "stamp x y ##" / "unstamp x y" / "off"。
+ * flags は chr/obj/item/omni/self の空白区切り (既定は全部隠す)。
+ * :A チェーンでは payload v の後ろに同じ引数を書く。
+ * 実座標・保存・スイッチ判定は一切動かさず、地図送信の原点だけ
+ * 差し替えるので、通常地図プロトコルのまま Philly でも見える。 */
+SceneView scene_view[MAX_NTTYS];
+
+static int scene_world_w(void) { return world_w; }
+static int scene_world_h(void) { return world_h; }
+
+int scene_active(int n)
+{
+  return (n >= 1 && n < MAX_NTTYS && scene_view[n].active);
+}
+
+int scene_flag(int n, int flag)
+{
+  return (scene_active(n) && (scene_view[n].flags & flag));
+}
+
+void scene_origin(int n, int *x, int *y, int *d)
+{
+  if (scene_active(n)) {
+    *x = scene_view[n].cam_x;
+    *y = scene_view[n].cam_y;
+    *d = scene_view[n].cam_d;
+  } else {
+    *x = cd[n].x;
+    *y = cd[n].y;
+    *d = cd[n].d;
+  }
+}
+
+/* 視界コピー済みセルへ幻影の合成を当てる: スタンプ上書き、
+ * 実キャラ・床アイテム表示の既定非表示。 */
+void scene_adjust_cell(int n, int xx, int yy, MapData *cell)
+{
+  int i;
+  if (!scene_active(n))
+    return;
+  for (i = 0; i < SCENE_MAX_STAMPS; i++) {
+    SceneStamp *st = &(scene_view[n].stamps[i]);
+    if (st->active && st->x == xx && st->y == yy) {
+      cell->tip = (cell->tip & TCLEAR) | st->tip;
+      cell->surface = st->surface;
+      cell->height = st->height;
+      cell->edge_r = 0;
+      cell->edge_d = 0;
+      break;
+    }
+  }
+  if (!(scene_view[n].flags & SCENE_SHOW_ITEM))
+    cell->tip &= ~(T_ITEM | T_MESSAGE | T_ITEM7 | T_TRAP);
+  if (!(scene_view[n].flags & SCENE_SHOW_CHR)) {
+    int onespace = opt_onespace;
+    for (i = 0; i < onespace; i++)
+      cell->chr[i] = 0;
+  } else if (!(scene_view[n].flags & SCENE_SHOW_SELF)) {
+    int onespace = opt_onespace;
+    for (i = 0; i < onespace; i++)
+      if (cell->chr[i] - 1 == n)
+        cell->chr[i] = 0;
+  }
+}
+
+/* アクターの画面座標。sp/center/height は各地図形式の自キャラ位置。
+ * 画面外なら 0。見えないセル (T_UNKNOWN) の判定は呼び出し側。 */
+int scene_actor_screen(int n, int ai, int cmr, int sp, int center,
+                       int height, int *sx, int *sy)
+{
+  SceneActor *a;
+  int dx, dy, ox, oy;
+  if (!scene_active(n) || ai < 0 || ai >= SCENE_MAX_ACTORS)
+    return 0;
+  a = &(scene_view[n].actors[ai]);
+  if (!a->active)
+    return 0;
+  dx = a->x - scene_view[n].cam_x;
+  dy = a->y - scene_view[n].cam_y;
+  oy = px[cmr] * dx + py[cmr] * dy;
+  ox = -py[cmr] * dx + px[cmr] * dy;
+  *sx = ox + center;
+  *sy = (height - 1 - sp) - oy;
+  return (*sx >= 0 && *sx < height && *sy >= 0 && *sy < height);
+}
+
+static void scene_send_mapset(int n)
+{
+  char buf[256];
+  int x, y, d;
+  const char *ms;
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  scene_origin(n, &x, &y, &d);
+  if (x < 0 || x >= scene_world_w() || y < 0 || y >= scene_world_h())
+    return;
+  ms = fld[map[y][x].area].mapset;
+  snprintf(buf, sizeof(buf), "#mapset %s\n", ms != nullptr ? ms : "default");
+  check_write(n, buf);
+}
+
+static void scene_notify(int n, int on)
+{
+  char buf[64];
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  if (!(cd[n].modef & MD_SCENE))
+    return;
+  snprintf(buf, sizeof(buf), "#fx scene %s\n", on ? "on" : "off");
+  check_write(n, buf);
+}
+
+void scene_clear_silent(int n)
+{
+  if (n >= 1 && n < MAX_NTTYS)
+    std::memset(&(scene_view[n]), 0, sizeof(SceneView));
+}
+
+void scene_off(int n, int send_map)
+{
+  if (!scene_active(n)) {
+    scene_clear_silent(n);
+    return;
+  }
+  scene_clear_silent(n);
+  scene_notify(n, 0);
+  scene_send_mapset(n);
+  if (send_map && n >= 1 && n < MAX_NTTYS && cd[n].fd != -1) {
+    reflesh_last_map[n] = 1;
+    print_map(n, 0);
+  }
+}
+
+static int scene_parse_dir(const char *s, int defd)
+{
+  if (s == nullptr || s[0] == '\0')
+    return defd;
+  switch (s[0]) {
+  case 'N': case 'n': case 'B': case 'b': return 0;
+  case 'E': case 'e': case 'R': case 'r': return 1;
+  case 'S': case 's': case 'F': case 'f': return 2;
+  case 'W': case 'w': case 'L': case 'l': return 3;
+  default: return defd;
+  }
+}
+
+static SceneActor *scene_find_actor(int n, const char *id, int create)
+{
+  int i;
+  SceneActor *free_slot = nullptr;
+  for (i = 0; i < SCENE_MAX_ACTORS; i++) {
+    SceneActor *a = &(scene_view[n].actors[i]);
+    if (a->active && std::strcmp(a->id, id) == 0)
+      return a;
+    if (!a->active && free_slot == nullptr)
+      free_slot = a;
+  }
+  if (!create || free_slot == nullptr)
+    return nullptr;
+  std::memset(free_slot, 0, sizeof(SceneActor));
+  free_slot->active = 1;
+  std::strncpy(free_slot->id, id, sizeof(free_slot->id) - 1);
+  return free_slot;
+}
+
+static void scene_refresh(int n)
+{
+  if (n >= 1 && n < MAX_NTTYS && cd[n].fd != -1) {
+    reflesh_last_map[n] = 1;
+    print_map(n, 0);
+  }
+}
+
+void scene_action(int n, const char *arg)
+{
+  char buf[512];
+  char *p;
+  char cmd[32];
+  if (n < 1 || n >= MAX_NTTYS || arg == nullptr)
+    return;
+  std::strncpy(buf, arg, sizeof(buf) - 1);
+  buf[sizeof(buf) - 1] = '\0';
+  p = buf;
+  SKIP_SPACE(p);
+  loadstr(cmd, &p, ' ', (int)sizeof(cmd));
+  SKIP_SPACE(p);
+
+  if (std::strcmp(cmd, "off") == 0) {
+    scene_off(n, 1);
+    return;
+  }
+  if (std::strcmp(cmd, "on") == 0 || std::strcmp(cmd, "cam") == 0) {
+    int x = (int)std::strtol(p, &p, 10);
+    int y = (int)std::strtol(p, &p, 10);
+    int was = scene_active(n);
+    char tok[32];
+    if (x < 0 || x >= scene_world_w() || y < 0 || y >= scene_world_h())
+      return;
+    if (!was)
+      std::memset(&(scene_view[n]), 0, sizeof(SceneView));
+    scene_view[n].active = 1;
+    if (!was)
+      scene_view[n].chain_bound = (cd[n].anmf != 0 || cd[n].st == ST_MSGW);
+    scene_view[n].cam_x = x;
+    scene_view[n].cam_y = y;
+    scene_view[n].cam_d = cd[n].d;
+    if (std::strcmp(cmd, "on") == 0)
+      scene_view[n].flags = 0;
+    for (;;) {
+      SKIP_SPACE(p);
+      if (*p == '\0')
+        break;
+      loadstr(tok, &p, ' ', (int)sizeof(tok));
+      if (tok[0] == '\0')
+        break;
+      if (std::strcmp(tok, "chr") == 0)
+        scene_view[n].flags |= SCENE_SHOW_CHR;
+      else if (std::strcmp(tok, "obj") == 0)
+        scene_view[n].flags |= SCENE_SHOW_OBJ;
+      else if (std::strcmp(tok, "item") == 0)
+        scene_view[n].flags |= SCENE_SHOW_ITEM;
+      else if (std::strcmp(tok, "omni") == 0)
+        scene_view[n].flags |= SCENE_OMNI;
+      else if (std::strcmp(tok, "self") == 0)
+        scene_view[n].flags |= SCENE_SHOW_SELF;
+      else if (tok[1] == '\0' && std::strchr("NESWnesw", tok[0]) != nullptr)
+        scene_view[n].cam_d = scene_parse_dir(tok, cd[n].d);
+    }
+    if (!was)
+      scene_notify(n, 1);
+    scene_send_mapset(n);
+    scene_refresh(n);
+    return;
+  }
+  if (!scene_active(n))
+    return;
+  if (std::strcmp(cmd, "actor") == 0) {
+    char id[32], ds[8], gname[16];
+    SceneActor *a;
+    loadstr(id, &p, ' ', (int)sizeof(id)); SKIP_SPACE(p);
+    {
+      int x = (int)std::strtol(p, &p, 10);
+      int y = (int)std::strtol(p, &p, 10);
+      SKIP_SPACE(p);
+      loadstr(ds, &p, ' ', (int)sizeof(ds)); SKIP_SPACE(p);
+      loadstr(gname, &p, ' ', (int)sizeof(gname)); SKIP_SPACE(p);
+      a = scene_find_actor(n, id, 1);
+      if (a == nullptr)
+        return;
+      a->x = x; a->y = y;
+      a->d = scene_parse_dir(ds, 2);
+      std::strncpy(a->gname, gname, sizeof(a->gname) - 1);
+      a->gname[sizeof(a->gname) - 1] = '\0';
+      std::strncpy(a->name, p, sizeof(a->name) - 1);
+      a->name[sizeof(a->name) - 1] = '\0';
+      a->path[0] = '\0';
+      a->path_pos = 0;
+    }
+    scene_refresh(n);
+    return;
+  }
+  if (std::strcmp(cmd, "move") == 0) {
+    char id[32], ds[8];
+    SceneActor *a;
+    loadstr(id, &p, ' ', (int)sizeof(id)); SKIP_SPACE(p);
+    a = scene_find_actor(n, id, 0);
+    if (a == nullptr)
+      return;
+    a->x = (int)std::strtol(p, &p, 10);
+    a->y = (int)std::strtol(p, &p, 10);
+    SKIP_SPACE(p);
+    if (*p != '\0') {
+      loadstr(ds, &p, ' ', (int)sizeof(ds));
+      a->d = scene_parse_dir(ds, a->d);
+    }
+    a->path[0] = '\0';
+    a->path_pos = 0;
+    scene_refresh(n);
+    return;
+  }
+  if (std::strcmp(cmd, "walk") == 0) {
+    char id[32];
+    SceneActor *a;
+    int w = 0;
+    loadstr(id, &p, ' ', (int)sizeof(id)); SKIP_SPACE(p);
+    a = scene_find_actor(n, id, 0);
+    if (a == nullptr)
+      return;
+    /* 経路は空白区切りでも連続でも受ける (E E S / EES) */
+    for (; *p != '\0' && w < (int)sizeof(a->path) - 1; p++) {
+      if (std::strchr("NESWnesw", *p) != nullptr)
+        a->path[w++] = (*p >= 'a' && *p <= 'z') ? (char)(*p - 'a' + 'A') : *p;
+    }
+    a->path[w] = '\0';
+    a->path_pos = 0;
+    return;
+  }
+  if (std::strcmp(cmd, "dir") == 0) {
+    char id[32], ds[8];
+    SceneActor *a;
+    loadstr(id, &p, ' ', (int)sizeof(id)); SKIP_SPACE(p);
+    loadstr(ds, &p, ' ', (int)sizeof(ds));
+    a = scene_find_actor(n, id, 0);
+    if (a == nullptr)
+      return;
+    a->d = scene_parse_dir(ds, a->d);
+    scene_refresh(n);
+    return;
+  }
+  if (std::strcmp(cmd, "say") == 0) {
+    char id[32];
+    char out[MAX_MESSAGE_SIZE];
+    SceneActor *a;
+    loadstr(id, &p, ' ', (int)sizeof(id)); SKIP_SPACE(p);
+    a = scene_find_actor(n, id, 0);
+    if (a != nullptr && a->name[0] != '\0')
+      snprintf(out, sizeof(out), "%s\x81\x75%s\x81\x76\n", a->name, p); /* CP932 「」 */
+    else
+      snprintf(out, sizeof(out), "%s\n", p);
+    check_write(n, out);
+    return;
+  }
+  if (std::strcmp(cmd, "delactor") == 0) {
+    char id[32];
+    SceneActor *a;
+    loadstr(id, &p, ' ', (int)sizeof(id));
+    a = scene_find_actor(n, id, 0);
+    if (a != nullptr)
+      a->active = 0;
+    scene_refresh(n);
+    return;
+  }
+  if (std::strcmp(cmd, "stamp") == 0) {
+    int x = (int)std::strtol(p, &p, 10);
+    int y = (int)std::strtol(p, &p, 10);
+    int i;
+    SceneStamp *slot = nullptr;
+    SKIP_SPACE(p);
+    if (p[0] == '\0' || p[1] == '\0')
+      return;
+    for (i = 0; i < SCENE_MAX_STAMPS; i++) {
+      SceneStamp *st = &(scene_view[n].stamps[i]);
+      if (st->active && st->x == x && st->y == y) {
+        slot = st;
+        break;
+      }
+      if (!st->active && slot == nullptr)
+        slot = st;
+    }
+    if (slot == nullptr)
+      return;
+    slot->active = 1;
+    slot->x = x;
+    slot->y = y;
+    slot->tip = set_dd(p);
+    slot->surface = 0;
+    slot->height = dd_height_of(p);
+    scene_refresh(n);
+    return;
+  }
+  if (std::strcmp(cmd, "unstamp") == 0) {
+    int x = (int)std::strtol(p, &p, 10);
+    int y = (int)std::strtol(p, &p, 10);
+    int i;
+    for (i = 0; i < SCENE_MAX_STAMPS; i++) {
+      SceneStamp *st = &(scene_view[n].stamps[i]);
+      if (st->active && st->x == x && st->y == y)
+        st->active = 0;
+    }
+    scene_refresh(n);
+    return;
+  }
+}
+
+/* アクター歩行の進行。メインループの tick (約100ms) ごとに呼ばれ、
+ * 3 tick に1マス進める。 */
+void scene_tick(int n)
+{
+  int i, moved = 0;
+  if (!scene_active(n))
+    return;
+  if (cd[n].hp <= 0) { /* 死亡で解除 */
+    scene_off(n, 1);
+    return;
+  }
+  if (scene_view[n].chain_bound && cd[n].anmf == 0 && cd[n].anmt == 0) {
+    scene_off(n, 1); /* チェーン終了で解除保証 */
+    return;
+  }
+  if (++scene_view[n].tick < 3)
+    return;
+  scene_view[n].tick = 0;
+  for (i = 0; i < SCENE_MAX_ACTORS; i++) {
+    SceneActor *a = &(scene_view[n].actors[i]);
+    char c;
+    if (!a->active || a->path[a->path_pos] == '\0')
+      continue;
+    c = a->path[a->path_pos++];
+    a->d = scene_parse_dir(&c, a->d);
+    a->x += px[a->d];
+    a->y += py[a->d];
+    moved = 1;
+  }
+  if (moved)
+    scene_refresh(n);
+}
+
+
 void   set_view(int n)
 {
   int	 x, y, d;
   int	 xx, yy;
   int	 blind;
   int	 i;
+  int	 ox0, oy0;
 
-  d = cd[n].d;
-  blind = TCN_BLIND(n);
+  scene_origin(n, &ox0, &oy0, &d);
+  blind = scene_active(n) ? 0 : TCN_BLIND(n);
   for (y = 3; y >= -1; y--)
 	for (x = -2; x <= 2; x++) {
-	  xx = cd[n].x + px[d] * y - py[d] * x;
-	  yy = cd[n].y + py[d] * y + px[d] * x;
+	  xx = ox0 + px[d] * y - py[d] * x;
+	  yy = oy0 + py[d] * y + px[d] * x;
 /*
  *	 y^--+			+------>xx
  *	  |  |			|  +-+		d= 0	1	 2	  3
@@ -1829,6 +2387,11 @@ void   set_view(int n)
 	}
   cd[n].view[y + 1][x + 2].surface = map[yy][xx].surface;
   cd[n].view[y + 1][x + 2].height = map[yy][xx].height;
+        edge_view_transform(&(cd[n].view[y + 1][x + 2]), xx, yy, d);
+        if (blind < 0 && (x != 0 || y != 0)) {
+          cd[n].view[y + 1][x + 2].edge_r = 0;
+          cd[n].view[y + 1][x + 2].edge_d = 0;
+        }
   for (i = 0; i < opt_onespace; i++)
 	cd[n].view[y + 1][x + 2].chr[i] = map[yy][xx].chr[i];
 
@@ -1844,9 +2407,11 @@ void   set_view(int n)
 	    (n >= MAX_NTTYS || (cd[n].modef & MD_BIG)))
 	    cd[n].view[y + 1][x + 2].chr[i] = 0;
 	}
+  scene_adjust_cell(n, xx, yy, &(cd[n].view[y + 1][x + 2]));
 
 	}
 
+  if (!scene_flag(n, SCENE_OMNI)) {
   if (cd[n].view[2][2].tip & T_MIST) {
 		UNSEE(n,3,1);
 		UNSEE(n,3,2);
@@ -1937,6 +2502,7 @@ void   set_view(int n)
   if ((cd[n].view[3][4].tip & T_MIST) && (cd[n].view[4][3].tip & T_MIST)) {
 		UNSEE(n,4,4);
   }
+  } /* !SCENE_OMNI */
 
   return;
 }
@@ -2114,9 +2680,11 @@ void   print_map(int n, int f)
   int obj;
 #endif
   int need_check;
+  int vox, voy, vd;
 
   if (n>= MAX_NTTYS || cd[n].fd == -1)
 	return;
+  scene_origin(n, &vox, &voy, &vd);
 
   need_check = 0;
 
@@ -2128,15 +2696,15 @@ void   print_map(int n, int f)
 	need_check = 1;
   }
 
-  if(need_check
+  if(need_check || scene_active(n)
 	 || cd[n].x!=last_x[n] || cd[n].y!=last_y[n] || cd[n].d!=last_d[n]){
 	need_check = 1;
-	if ((cd[n].modef & MD_BOARDSEND) && cd[n].d==last_d[n] && (map[cd[n].y][cd[n].x].tip & T_MESSAGE))	/* added by Qajin 20000102 */
+	if (!scene_active(n) && (cd[n].modef & MD_BOARDSEND) && cd[n].d==last_d[n] && (map[cd[n].y][cd[n].x].tip & T_MESSAGE))	/* added by Qajin 20000102 */
 	   board_title(n,last_board_title[n],sizeof(last_board_title[n]));
 	last_x[n]=cd[n].x; last_y[n]=cd[n].y; last_d[n]=cd[n].d;
   }
 
-  if((cd[n].modef & MD_BOARDSEND) && last_board_title[n][0] == '\0' && (map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
+  if(!scene_active(n) && (cd[n].modef & MD_BOARDSEND) && last_board_title[n][0] == '\0' && (map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
 	   board_title(n,last_board_title[n],sizeof(last_board_title[n]));
   }
   if(!(map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
@@ -2181,7 +2749,7 @@ void   print_map(int n, int f)
 	snprintf(buf, sizeof(buf),
 	  "#map C%02i:%01i %01i %c %-31s %02x %-15s %c %02x \n",
 	  k, x, y,
-	  kRdc[(4 + cd[j].d - cd[n].d) & 3] , cd[j].name ,
+	  kRdc[(4 + cd[j].d - vd) & 3] , cd[j].name ,
 	  (!(cd[j].st) && CN_GASIFY(j) >= 60 ? ST_GASIFY : cd[j].st),
 	  CHRGRA(j),
 	   chr_marker(n, j),
@@ -2201,7 +2769,8 @@ void   print_map(int n, int f)
 	}
 
   /* for change character graphic added by Qajin 19991224 changed 20000101 */
-  if(cd[n].cv >= 5085910 && cd[n].cv < 5090152 && IS_CGCHGED(n)) {
+  if(cd[n].cv >= 5085910 && cd[n].cv < 5090152 && IS_CGCHGED(n)
+     && (!scene_active(n) || scene_flag(n, SCENE_SHOW_SELF))) {
 	snprintf(buf, sizeof(buf),
 	  "#map C%02i:2 3 B                                 %02x %-15s %c 40 \n",
 	  k, (!(cd[n].st) && CN_GASIFY(n) >= 60 ? ST_GASIFY : cd[n].st),
@@ -2217,6 +2786,28 @@ void   print_map(int n, int f)
 	k++;
   }
 
+
+
+  /* 幻影ビュー: 仮想アクターをキャラ行として合成する */
+  if (scene_active(n)) {
+    int ai, sx, sy;
+    for (ai = 0; ai < SCENE_MAX_ACTORS && k < MAX_PRINT_NPC; ai++) {
+      SceneActor *a = &(scene_view[n].actors[ai]);
+      if (!scene_actor_screen(n, ai, vd, 1, 2, 5, &sx, &sy))
+        continue;
+      if (cd[n].view[4 - sy][sx].tip == T_UNKNOWN)
+        continue;
+      snprintf(buf, sizeof(buf),
+        "#map C%02i:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+        k, sx, sy, kRdc[(4 + a->d - vd) & 3], a->name, a->gname, '#', 0);
+      if (need_check || last_npc_num[n] <= k ||
+          std::strcmp(last_npc[n][k] + 6, buf + 6)) {
+        need_check = 1;
+        CPYSTR(last_npc[n][k], buf);
+      }
+      k++;
+    }
+  }
 
 #if MAX_OBJECTS > 0
   obj_start_num[n] = k;
@@ -2240,13 +2831,13 @@ void   print_map(int n, int f)
 
 #if MAX_OBJECTS > 0
 
-  for (y = 3; y >= -1 && k<MAX_PRINT_NPC; y--)
+  for (y = 3; y >= -1 && k<MAX_PRINT_NPC && (!scene_active(n) || scene_flag(n, SCENE_SHOW_OBJ)); y--)
 	for (x = -2; x <= 2 && k<MAX_PRINT_NPC; x++) {
 	  if (cd[n].view[y + 1][x + 2].tip == T_UNKNOWN)
 		 continue;
 
-	  xx = cd[n].x + px[cd[n].d] * y - py[cd[n].d] * x;
-	  yy = cd[n].y + py[cd[n].d] * y + px[cd[n].d] * x;
+	  xx = vox + px[vd] * y - py[vd] * x;
+	  yy = voy + py[vd] * y + px[vd] * x;
 
 	  /* add for PhiWin aplication error 20000522 */
 	  if (IS_CLIENT_PHIWIN(n)) {
@@ -2278,7 +2869,7 @@ void   print_map(int n, int f)
 			kRdc[(((std::abs(y)>std::abs(x))?(y>=0?0:2):(x>0?1:3)) + od[obj].dir) & 0x3] : /* 観測者との位置関係による向き */
 		((od[obj].dir & OD_CONSTDIR) ?
 			kRdc[od[obj].dir & OD_DIRECTION] :						   /* 固定向き */
-			kRdc[(4 + od[obj].dir - cd[n].d) & 3]),				   /* ノーマル */
+			kRdc[(4 + od[obj].dir - vd) & 3]),				   /* ノーマル */
 		(od[obj].name != nullptr) ? od[obj].name : "",
 		 od[obj].gname,
 	   (od[obj].dir & OD_DEBU) ? '*' : '#',
@@ -2293,6 +2884,45 @@ void   print_map(int n, int f)
 	  k++;
 	}
 
+  /* 境界通行: 古典地図には境界行が無いので、申告の有無に
+   * よらず境界を合成オブジェで見せる (bm_gake / bm_saku)。
+   * 実オブジェのあるマスは重ねず省く。 */
+  for (int sy = 0; sy < 5 && k < MAX_PRINT_NPC; sy++)
+    for (int sx = 0; sx < 5 && k < MAX_PRINT_NPC; sx++) {
+      const MapData *cell = &(cd[n].view[4 - sy][sx]);
+      int ox, oy, xx, yy, robj, axis;
+
+      if (cell->tip == T_UNKNOWN)
+        continue;
+      ox = sx - 2;
+      oy = 3 - sy;
+      xx = vox + px[vd] * oy - py[vd] * ox;
+      yy = voy + py[vd] * oy + px[vd] * ox;
+      if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h)
+        continue;
+      robj = dobj[yy][xx] - 1;
+      if (robj >= 0 && od[robj].gname != nullptr &&
+          !(od[robj].dir & OD_EFFECT))
+        continue;
+      for (axis = 0; axis < 2 && k < MAX_PRINT_NPC; axis++) {
+        int code = axis ? cell->edge_d : cell->edge_r;
+        const char *gname;
+        char gdir;
+
+        if (!code)
+          continue;
+        edge_synth_graphic(code, axis, &gname, &gdir);
+        snprintf(buf, sizeof(buf),
+                 "#map C%02i:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+                 k, sx, sy, gdir, "", gname, '*', OT_STATUE);
+        if (need_check || last_npc_num[n] <= k ||
+            std::strcmp(last_npc[n][k] + 6, buf + 6)) {
+          need_check = 1;
+          CPYSTR(last_npc[n][k], buf);
+        }
+        k++;
+      }
+    }
 #endif
 
   if(need_check || last_npc_num[n]!=k){
@@ -2315,7 +2945,7 @@ void   print_map(int n, int f)
   log_print(debug_buf);
 #endif
 
-  snprintf(buf, sizeof(buf), "#map M %c %08lx:",kDc[cd[n].d],time(nullptr)+tslide*60*60);
+  snprintf(buf, sizeof(buf), "#map M %c %08lx:",kDc[vd],time(nullptr)+tslide*60*60);
   for (j = 0, y = 0; y < 5; y++)
 	for (x = 0; x < 5; x++) {
 	  dd_char(buf + 18 + 50 + y * 10 + x * 2, cd[n].view[4 - y][x], 0x2);
@@ -2328,7 +2958,7 @@ void   print_map(int n, int f)
   for(k = 0; k<last_npc_num[n]; k++)
 	check_write(n, last_npc[n][k]);
 
-  if (map[cd[n].y][cd[n].x].tip & T_MESSAGE) {
+  if (!scene_active(n) && (map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
 	if (cd[n].modef & MD_BOARDSEND)
 	  check_write(n,last_board_title[n]); /* changed by Qajin 20000102 */
 	if (f & MD_BOARD) {
@@ -2337,7 +2967,7 @@ void   print_map(int n, int f)
 	  list_board(n, 1);
 	}
   }
-  if (map[cd[n].y][cd[n].x].tip & (T_ITEM | T_TRAP)) {
+  if (!scene_active(n) && (map[cd[n].y][cd[n].x].tip & (T_ITEM | T_TRAP))) {
 	if (f & MD_FLOORITEM) {
 	  dmcheck_write(n, DMM_LIST_ITEM);
 	  list_item(n, 1);
@@ -2427,8 +3057,10 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
 {
   int	 i, j, k;
   int	 cng;
+  int	 edge_blocked; /* 境界通行で止められた種類 */
 
   cng = 0;
+  edge_blocked = 0;
 
   if (TCN_NOMOVE(n)
 	  || ex < 1 || ex >= world_w - 1 || ey < 1 || ey >= world_h - 1) {
@@ -2449,6 +3081,28 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
   } else if (cd[n].type != CT_ASTRAL && !TCN_PASSWALL(n) && (map[ey][ex].tip & T_EWALL)) {
 	ex = sx;
 	ey = sy;
+  }
+  /* 境界通行: 隣接移動の時だけ境界を見る。転送・階段等の
+   * 非隣接移動は素通りする。2x2 敵は占有 4 マス全ての遷移を
+   * 見て、内部の境界を跨ぐ移動も止める。 */
+  if ((ex != sx || ey != sy) &&
+      std::abs(ex - sx) + std::abs(ey - sy) == 1) {
+    if (chr_big(n)) {
+      int bi;
+
+      for (bi = 0; bi < 4 && !edge_blocked; bi++)
+        edge_blocked = edge_blocked_kind(n, sx + BIG_OFF[bi][0],
+                                        sy + BIG_OFF[bi][1],
+                                        ex + BIG_OFF[bi][0],
+                                        ey + BIG_OFF[bi][1]);
+    } else {
+      edge_blocked = edge_blocked_kind(n, sx, sy, ex, ey);
+    }
+    if (edge_blocked) {
+      cng = 1;
+      ex = sx;
+      ey = sy;
+    }
   }
   /* 2x2 の大きな敵の移動は、基準マス以外の3マスについても
      範囲・地形・占有を検証し、1つでも塞がっていれば進めない。
@@ -2519,7 +3173,15 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
   /* add for pushable object 20011203 */
   if (ex != sx || ey != sy) {
 	if ((j=dobj[ey][ex]-1)>=0 && (od[j].dir & OD_PUSH)) {
-		if (check_pushobj_in(ex+fsign(ex-sx),ey+fsign(ey-sy))) {
+		if (check_pushobj_in(ex+fsign(ex-sx),ey+fsign(ey-sy)) ||
+        edge_blocks_object(ex, ey, ex + fsign(ex - sx),
+                           ey + fsign(ey - sy))) {
+	  /* 境界で岩が止まった時は理由を出す (崖・柵・バリアー) */
+	  if (edge_blocks_object(ex, ey, ex + fsign(ex - sx),
+	                         ey + fsign(ey - sy)))
+	    edge_blocked = edge_code_between(ex, ey, ex + fsign(ex - sx),
+	                                     ey + fsign(ey - sy)) &
+	                   (EDGE_KIND_MASK | EDGE_ONEWAY_BACK);
 			cng = 1;
 			ex = sx;
 			ey = sy;
@@ -2531,8 +3193,18 @@ void   move_chr(int n, int sx, int sy, int ex, int ey, int msg)
   }
 #endif
 
-  if ((cng) && (msg))
-	dmcheck_write(n, DMM_GO_NO);
+  if ((cng) && (msg)) {
+    if (edge_blocked & EDGE_ONEWAY_BACK)
+      dmcheck_write(n, DMM_EDGE_ONEWAY);
+    else if ((edge_blocked & EDGE_KIND_MASK) == EDGE_CLIFF)
+      dmcheck_write(n, DMM_EDGE_CLIFF);
+    else if ((edge_blocked & EDGE_KIND_MASK) == EDGE_FENCE)
+      dmcheck_write(n, DMM_EDGE_FENCE);
+    else if (edge_blocked)
+      dmcheck_write(n, DMM_EDGE_BARRIER);
+    else
+      dmcheck_write(n, DMM_GO_NO);
+  }
   if (!trnf && sx == ex && sy == ey && map[sy][sx].tip & T_SWITCH)
 	load_switch(n, sx, sy, 2);
   clear_chr(n);
