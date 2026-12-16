@@ -308,6 +308,7 @@ ss はペットの状態で、0 は無条件、1 は活動できる時
         68 "dur"           放射状に発光させる (PHIDM NEO v1.11)
         69 "name [count interval]"  効果音を鳴らす (PHIDM NEO)
         70 "name"          BGM を指定の曲に変える (PHIDM NEO)
+        71 "tod/chip ..."  時間帯・マップチップ変更 (PHIDM NEO)
         72 "on x y ..."    幻影ビュー (PHIDM NEO)
         80 pp vv           職業・性別を設定する (PHIDM NEO)
         81 x "?? ?? ??"    10と同様だが、変更してもスイッチを起動しない (PHIDM NEO)
@@ -1036,6 +1037,50 @@ text の本文は行の残り全部で、本文中のスペースは半角・全
 
 Lua からも dm.fx.text(pos, size, dur, text) のように同じ演出が
 出せます(dm.fx.textoff / dark / wipe / img / shake / glow / se / bgm)。
+
+動作 71 時間帯・マップチップ変更
+        エリアの時間帯 (phi.fd の :D 行参照) やマップチップ
+        セットを、対象を明示して上書きします。対象の省略は
+        できません。NN は phi.fd と同じ16進エリアコードです。
+
+          "tod <対象> <morning|day|evening|night|auto|off> [fade_ms]"
+          "tod <対象> flow <from>><to>[>...] <dur_ms> [then auto|hold]"
+          "tod <対象> clock HH:MM [fade_ms]"
+          "chip <対象> <マップセット名|auto>"
+
+        対象は self (起動した人だけ) / area-self NN (起動した人が
+        そのエリアにいる間だけ) / area NN (そのエリアの共有状態。
+        後から入った人にも効く) / all (接続中の全員への個人上書き) /
+        world (世界共通。tod のみで、phi.fd で on のエリアだけに
+        効く) です。auto は上書きを消して宣言どおりへ戻します。
+        flow は夕から夜へ早回しするような連続変化で、then auto は
+        終了後に通常スケジュールへ、then hold は最後のフェーズに
+        留まります。clock は仮想時計をその時刻に合わせて以降
+        通常どおり進めます。flow/clock は self/all/world のみです。
+
+        優先順位は area-self > self/all > クエスト条件 (:D の変数) >
+        area 共有 > phi.fd 固定、または on なら world 上書き/
+        通常スケジュール、です。上書きはサーバ稼働中だけの状態で、
+        area 共有は Load fd でも消えます。永久変化は変数と
+        :D 宣言で持ってください。
+
+        self/area-self は起動した人がいる場合だけ有効です。
+        条件91 (実時刻起動) や NPC 起動では使えず、ログに理由が
+        残ります。条件91はサーバ現地時刻で評価され、phi.td の
+        :T 時差は加わりません (通常スケジュールは時差込みの
+        PHI 世界時刻です)。条件91は分の境界を跨いだ分について
+        1回だけ評価され、停止中に過ぎた分は再生されません。
+
+        chip は通常の #mapset で送るので Philly 等の未申告
+        クライアントにも効きます (隣接エリアのチップ定義も
+        含みます)。world への chip は使えません。時間帯の
+        色調と夜用チップを両方使うと二重に暗くなるので、
+        どちらを主にするか決めてください。
+
+        :A チェーンでは拡張フラグ z の後ろに同じ引数を書けます
+        (z tod self night 5000 / z chip area 12 Town_Night)。
+        Lua からは dm.fx.tod("self night 5000") /
+        dm.fx.chip("area 12 Town_Night") で同じことができます。
 
 動作 72 幻影ビュー
         プレイヤーの実座標を動かさず、地図送信の視点だけを

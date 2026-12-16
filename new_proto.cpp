@@ -207,6 +207,16 @@ int func_analyze_ex(int n, char *p)
                     if (scene_active(n))
                         check_write(n, "#fx scene on\n");
                 }
+            } else if (std::strcmp(property.data(), "tod") == 0) {
+                if (std::strcmp(value.data(), "1") == 0) {
+                    /* 時間帯通知の申告。申告クライアントへだけ
+                     * #fx tod ... を送り、境界フェードはクライアントが
+                     * 自分の時計で進める。申告直後に現在の実効
+                     * モードを送る (ログイン・世界移動後の再申告)。 */
+                    cd[n].modef |= MD_TOD;
+                    check_write(n, "#ex-switch tod=1\n");
+                    tod_send(n, 0);
+                }
             } else if (std::strcmp(property.data(), "job") == 0) {
                 if (std::strcmp(value.data(), "1") == 0) {
                     cd[n].modef |= MD_JOB;
