@@ -17,7 +17,7 @@ extern int    opt_lang_en;
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.6.0 Uni /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.7.0 Uni /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -776,6 +776,7 @@ extern int    opt_lang_en;
 #define MD_BIG          0x1000
 #define MD_EDGE 0x2000 /* 境界通行の申告 (#ex-switch edge=1) */
 #define MD_SCENE 0x4000 /* 幻影ビュー通知の申告 (#ex-switch scene=1) */
+#define MD_TOD   0x20000 /* 時間帯通知の申告 (#ex-switch tod=1) (PHIDM NEO extension) */
 
 /* 境界通行の種類 (MapData.edge_r / edge_d の下位 3 ビット) */
 #define EDGE_NONE        0
@@ -966,6 +967,19 @@ void   scene_off(int n, int send_map);
 void   scene_clear_silent(int n);
 void   scene_tick(int n);
 
+/* 時間帯 (朝・昼・夕・夜) (PHIDM NEO extension):
+ * phi.fd の :D 行でエリアごとに on/off/固定/クエスト条件を決め、
+ * サーバは実効モードだけを #fx tod で送り、境界のフェードは
+ * クライアントが自分の時計 (サーバ時刻同期) で進める。
+ * スイッチ動作71 / :A payload z / Lua dm.fx.tod・chip で上書きできる。 */
+void   tod_action(int n, const char *arg); /* 動作71: "tod ..." / "chip ..." */
+void   tod_send(int n, int fade_ms);       /* 実効モードを強制送信 */
+void   tod_maybe_send(int n);              /* 実効モードが変わっていたら送信 */
+void   tod_clear_player(int n);            /* 個人上書きを消す (接続初期化) */
+void   tod_refresh_all(int fade_ms);       /* 全接続へ再判定・再送 (Load fd 等) */
+char *tod_effective_mapset(int n, int area_idx); /* チップ上書き込み */
+void   tod_send_mapset(int n);             /* 中心エリアの実効チップを送信 */
+
 /* for variables 20010704 */
 #ifndef GVAR_MAX
 #define GVAR_MAX 0x100
@@ -1148,6 +1162,9 @@ typedef struct fd_t {
   char   *mapset;  /* マップパーツセット */
   char   bgm[32];     /* bgm名 */
   /** end **/
+  int    tod_mode;  /* 時間帯 (:D 行): -1=未指定 0=off 1=on 2=朝 3=昼 4=夕 5=夜 */
+  int    tod_var;   /* クエスト条件変数 (varno, -1=なし) */
+  int    tod_var_mode; /* 変数が立った時の時間帯 (同上) */
   int    fin;       /* 入った時フラグ */
   int    fout;      /* 出た時 */
   int    fexist;    /* 居る時 */

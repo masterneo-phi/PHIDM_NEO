@@ -1,15 +1,15 @@
-PHIDM NEO v2.6.0 (Universal統合・通常 / Kuzu / Guran 3変種統合版)
+PHIDM NEO v2.7.0 (Universal統合・通常 / Kuzu / Guran 3変種統合版)
 ================================================================
 
 ■ このパッケージについて
 
 ユニバーサル化試作 unidm (第11段階まで) を mainline へ統合した
-v2.6.0 の一式です。世界サイズ・
+v2.7.0 の一式です。世界サイズ・
 Skill/NoSkill・日本語/英語・makeopts 項目・NPC/オブジェクト数に
 加えて、通常DM・Kuzu・Guran の3変種の違い (技表と数値) も、
 ビルドし直さずに世界フォルダの phi.variant で定義できます。Gateway と
 World Mediation は特殊DMのため対象外です (別パッケージのまま)。
-バージョン表記 (%ver) は v2.6.0 Uni で、変種に応じて
+バージョン表記 (%ver) は v2.7.0 Uni で、変種に応じて
 /*color=blue*/'KUZU ppoi'/*.*/ や
 /*color=green*/'Rogue&Gifu 技強化版'/*.*/ が付き、実行時の設定に
 応じて末尾に (No Skill) / (English) が付きます。
@@ -155,3 +155,19 @@ World Mediation は特殊DMのため対象外です (別パッケージのまま
   書式は man/phiswt.man の動作72を読んでください。
   申告クライアント (#ex-switch scene=1) へは #fx scene on/off を
   通知します (NeoPHI のオートマッピング記録抑止等に使います)。
+
+■ 2026-12-16 更新 (v2.7.0)
+
+新機能: 時間帯
+  phi.fd の ':D' 行で、エリアごとに朝・昼・夕・夜の見え方を
+  指定できます。未指定エリアは従来通りで、屋内やダンジョンには
+  何も書く必要がありません。on は固定スケジュール (朝06-09時、
+  昼09-16時、夕16-19時、夜19-翌06時) で、morning/day/evening/
+  night は常時固定です。':D 15 night z03 day' のように変数を
+  付けると、その変数が立っているプレイヤーだけ行き先の時間帯に
+  なります (保存変数 z を使う場合は phi.td の :U 行に SV が必要)。
+  スイッチ動作71 (tod/chip) では、対象 (self/area-self/area/all/
+  world) を明示して時間帯やマップチップセットを上書きできます。
+  チップ差し替えは未申告クライアント (Philly 等) にも #mapset で
+  届きます。書式は man/phifd.man の :D と man/phiswt.man の
+  動作71を読んでください。

@@ -190,11 +190,11 @@ void   set_view11(int n)
         for (j = 0; j < 4; j++) {
             if (mapuse11[j] == 0) {
                 mapuse11[j] = 1;
-                mapset11[j] = fld[view11[oy + sp11][ox + kCenter].area].mapset;
+                mapset11[j] = tod_effective_mapset(n, view11[oy + sp11][ox + kCenter].area);
                 view11[oy + sp11][ox + kCenter].area = j;
                 break;
             }
-            if (mapset11[j] == fld[view11[oy + sp11][ox + kCenter].area].mapset) {
+            if (mapset11[j] == tod_effective_mapset(n, view11[oy + sp11][ox + kCenter].area)) {
                 view11[oy + sp11][ox + kCenter].area = j;
                 break;
             }

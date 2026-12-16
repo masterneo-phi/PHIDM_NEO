@@ -82,6 +82,7 @@ FILE *efopen(char *fnm, char *mod);
 void efclose(FILE *fp);
 /* DM FX senders (PHIDM NEO extension) */
 int fx_send_payload(int n, const char *payload);
+void tod_action(int n, const char *arg); /* 時間帯・マップチップ変更 */
 int fx_send_img(int n, const char *where, const char *name, long dur);
 /* provided by phi_data.cpp / phi_calc.cpp / phi_enemy.cpp (pet system) */
 int ecn(int, int);
@@ -858,6 +859,38 @@ static int l_fx_bgm(lua_State *L)
   return 1;
 }
 
+static int l_fx_tod(lua_State *L)
+{
+  /* dm.fx.tod("self night 5000") / dm.fx.tod("tod self night 5000") */
+  const char *arg = luaL_checkstring(L, 1);
+  char buf[512];
+  if (cls_cur >= 0) {
+    if (!std::strncmp(arg, "tod ", 4) || !std::strncmp(arg, "chip ", 5))
+      snprintf(buf, sizeof(buf), "%s", arg);
+    else
+      snprintf(buf, sizeof(buf), "tod %s", arg);
+    tod_action(cls_cur, buf);
+  }
+  lua_pushboolean(L, cls_cur >= 0);
+  return 1;
+}
+
+static int l_fx_chip(lua_State *L)
+{
+  /* dm.fx.chip("area 12 Town_Night") / dm.fx.chip("chip area 12 Town_Night") */
+  const char *arg = luaL_checkstring(L, 1);
+  char buf[512];
+  if (cls_cur >= 0) {
+    if (!std::strncmp(arg, "chip ", 5))
+      snprintf(buf, sizeof(buf), "%s", arg);
+    else
+      snprintf(buf, sizeof(buf), "chip %s", arg);
+    tod_action(cls_cur, buf);
+  }
+  lua_pushboolean(L, cls_cur >= 0);
+  return 1;
+}
+
 static const luaL_Reg fxlib[] = {
   {"text", l_fx_text},
   {"textoff", l_fx_textoff},
@@ -868,6 +901,8 @@ static const luaL_Reg fxlib[] = {
   {"glow", l_fx_glow},
   {"se", l_fx_se},
   {"bgm", l_fx_bgm},
+  {"tod", l_fx_tod},
+  {"chip", l_fx_chip},
   {nullptr, nullptr}
 };
 

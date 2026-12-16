@@ -467,12 +467,13 @@ int    main(int argc, char **argv)
 	connection_error_process(n, connect_error_check(n));
 	dsec++;
 	if (dsec >= 600) {	  /* 1分おきに実行する手続き */
-	  dsec = 0;
-	  min++;
-	  if (min >= 60)
-	min = 0;
 	  abstime = time(nullptr);
 	  sttime = (struct tm *) localtime(&abstime);
+	  /* tick 数えのずれを壁時計へ合わせ直す。条件91は分の境界を
+	   * 跨いだ分について1回だけ評価され、停止中に過ぎた分は
+	   * 再生しない (敵・アイテム出現の再発火防止)。 */
+	  dsec = sttime->tm_sec * 10;
+	  min = sttime->tm_min;
 	  CPYSTR(timestr, (char *) asctime(sttime));
 	  min_proc();
 	  load_switch(0, 0, 0, 91);	  /* 実時間スイッチの評価 (PHIDM NEO extension, from MRDM) */
@@ -1589,6 +1590,7 @@ void   close_connect(int n)
 {
   int	 i, j;
   scene_clear_silent(n); /* 幻影ビューは保存しない */
+  tod_clear_player(n);   /* 時間帯の個人上書きも保存しない */
 
   if (n == log_send)
   	log_send = 0;
@@ -2041,7 +2043,7 @@ static void scene_send_mapset(int n)
   scene_origin(n, &x, &y, &d);
   if (x < 0 || x >= scene_world_w() || y < 0 || y >= scene_world_h())
     return;
-  ms = fld[map[y][x].area].mapset;
+  ms = tod_effective_mapset(n, map[y][x].area);
   snprintf(buf, sizeof(buf), "#mapset %s\n", ms != nullptr ? ms : "default");
   check_write(n, buf);
 }
@@ -2072,6 +2074,7 @@ void scene_off(int n, int send_map)
   scene_clear_silent(n);
   scene_notify(n, 0);
   scene_send_mapset(n);
+  tod_send(n, 1000);
   if (send_map && n >= 1 && n < MAX_NTTYS && cd[n].fd != -1) {
     reflesh_last_map[n] = 1;
     print_map(n, 0);
@@ -2176,6 +2179,7 @@ void scene_action(int n, const char *arg)
     if (!was)
       scene_notify(n, 1);
     scene_send_mapset(n);
+    tod_send(n, 1000);
     scene_refresh(n);
     return;
   }
@@ -2687,6 +2691,7 @@ void   print_map(int n, int f)
 
   if (n>= MAX_NTTYS || cd[n].fd == -1)
 	return;
+  tod_maybe_send(n); /* エリア移動・クエスト変数変化で実効モードが変われば送る */
   scene_origin(n, &vox, &voy, &vd);
 
   need_check = 0;
@@ -3347,12 +3352,12 @@ void   set_chr(int n)
 		ex_notice(n,3); /* add for SD51 */
 
 	  /** mapsetの送信 **/
-		if (fld[map[cd[n].y][cd[n].x].area].mapset != nullptr) {  /* 定義済みの場所へ */
-		  snprintf(buf.data(), buf.size(), "#mapset %s\n", fld[map[cd[n].y][cd[n].x].area].mapset);
+		if (tod_effective_mapset(n, map[cd[n].y][cd[n].x].area) != nullptr) {  /* 定義済みの場所へ */
+		  snprintf(buf.data(), buf.size(), "#mapset %s\n", tod_effective_mapset(n, map[cd[n].y][cd[n].x].area));
 		  check_write(n, buf.data());
 		} else {										   /* 未定義の場所へ */
 		  if (cd[n].by < 0 || cd[n].bx < 0 ||				   /* 初期アクセス時 */
-			  fld[map[cd[n].by][cd[n].bx].area].mapset != nullptr) {  /* 定義済みの場所から*/
+			  tod_effective_mapset(n, map[cd[n].by][cd[n].bx].area) != nullptr) {  /* 定義済みの場所から*/
 			snprintf(buf.data(), buf.size(), "#mapset default\n");
 			check_write(n, buf.data());
 		  }
@@ -3473,8 +3478,8 @@ void   func_analyze(int n, char *rbuf)
 
 	/** psp6 **/
 	if (cd[n].cv >= 5100006) {
-	  if (fld[map[cd[n].y][cd[n].x].area].mapset != nullptr) {  /* 定義済みの場所 */
-		snprintf(wbuf.data(), wbuf.size(), "#mapset %s\n", fld[map[cd[n].y][cd[n].x].area].mapset);
+	  if (tod_effective_mapset(n, map[cd[n].y][cd[n].x].area) != nullptr) {  /* 定義済みの場所 */
+		snprintf(wbuf.data(), wbuf.size(), "#mapset %s\n", tod_effective_mapset(n, map[cd[n].y][cd[n].x].area));
 		check_write(n, wbuf.data());
 	  } else {											 /* 未定義の場所 */
 		snprintf(wbuf.data(), wbuf.size(), "#mapset default\n");

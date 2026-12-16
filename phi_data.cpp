@@ -19,6 +19,9 @@
 #include  <sys/stat.h>
 #include  <sys/types.h>
 #endif
+#ifndef _WIN32
+#include  <sys/time.h>
+#endif
 #include  <array>
 #include  <vector>
 
@@ -683,7 +686,12 @@ void   load_mesg(int n)
           load_switch(n,cd[n].x,cd[n].y,10);
           break;
       case 3:                         /* 3 : 拡張"z" FX (PHIDM NEO extension) */
-          fx_send_payload(n, msgd[i].data.mesg);
+          if (msgd[i].data.mesg != nullptr
+              && (!std::strncmp(msgd[i].data.mesg, "tod ", 4)
+                  || !std::strncmp(msgd[i].data.mesg, "chip ", 5)))
+            tod_action(n, msgd[i].data.mesg);
+          else
+            fx_send_payload(n, msgd[i].data.mesg);
           break;
       case 6:                         /* 6 : 拡張"v" 幻影ビュー (PHIDM NEO extension) */
           scene_action(n, msgd[i].data.mesg);
@@ -4127,6 +4135,670 @@ int backup_cd_safe(int n)
   return (0);
 }
 
+/*----------------------------------
+  時間帯 (朝・昼・夕・夜) (PHIDM NEO extension)
+
+  phi.fd の :D 行でエリアごとに on/off/固定/クエスト条件を決める。
+  サーバはログイン・エリア移動・幻影カメラ移動・Load fd・上書き変更の
+  たびに、そのプレイヤーの実効モードだけを "#fx tod ..." で送る。
+  境界時刻 (朝06-09/昼09-16/夕16-19/夜19-翌06) のフェードは
+  クライアントがサーバ時刻 (sec_of_day、phi.td :T 時差込み) を
+  基準に自分の時計で進めるので、サーバは境界ごとに送らない。
+  同じマップでもプレイヤーごとに夜/昼を分けられる
+  (:D 15 night z03 day = 通常は夜、保存変数 z03 が立った人だけ昼)。
+
+  スイッチ動作71 / :A payload z / Lua dm.fx.tod・chip で上書きできる:
+    71 "tod <対象> <morning|day|evening|night|auto|off> [fade_ms]"
+    71 "tod <対象> flow <from>><to>[>...] <dur_ms> [then auto|hold]"
+    71 "tod <対象> clock HH:MM [fade_ms]"
+    71 "chip <対象> <マップセット名|auto>"
+  対象は明示必須: self / area-self NN / area NN / all / world
+  (NN は phi.fd と同じ16進エリアコード。world は tod のみで、
+   phi.fd で on のエリアだけに効く)。
+  優先順位: area-self > self/all > クエスト条件 > area 共有 >
+            phi.fd 固定、または on なら world 上書き/通常スケジュール。
+  上書きはサーバ稼働中だけの状態。永久変化は変数+:D 宣言で持つ。
+----------------------------------*/
+extern int reflesh_last_map[MAX_NTTYS];
+
+enum {
+  TOD_OFF = 0, TOD_ON = 1, TOD_MORNING = 2,
+  TOD_DAY = 3, TOD_EVENING = 4, TOD_NIGHT = 5
+};
+enum { TOD_OV_NONE = 0, TOD_OV_FIXED = 1, TOD_OV_FLOW = 2, TOD_OV_CLOCK = 3 };
+
+typedef struct tod_ov_t {
+  int kind;          /* TOD_OV_* */
+  int mode;          /* TOD_OFF / TOD_MORNING..TOD_NIGHT (fixed) */
+  int fade_ms;
+  long long start_ms; /* flow/clock の開始 (単調でなくてよい壁時計ms) */
+  long dur_ms;        /* flow の長さ */
+  int phases[8];      /* flow のフェーズ列 */
+  int nphase;
+  int then_auto;      /* flow 終了後 auto へ戻るか */
+  int clock_sec;      /* clock の基準 sec_of_day (開始時点) */
+} TodOverride;
+
+static TodOverride tod_self_ov[MAX_NTTYS];
+static TodOverride tod_area_self_ov[MAX_NTTYS][256];
+static TodOverride tod_area_ov[256];
+static TodOverride tod_world_ov;
+static char *tod_self_chip[MAX_NTTYS];
+static char *tod_area_self_chip[MAX_NTTYS][256];
+static char *tod_area_chip[256];
+static char tod_last_sig[MAX_NTTYS][192];
+static int tod_wild_mode = -1;
+static int tod_wild_var = -1;
+static int tod_wild_var_mode = TOD_OFF;
+static int tod_area_index[256]; /* エリアコード -> fld 添字 (-1=無し) */
+static int tod_area_code[256];  /* fld 添字 -> エリアコード */
+
+static long long tod_now_ms(void)
+{
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return (long long) tv.tv_sec * 1000LL + tv.tv_usec / 1000;
+}
+
+static int tod_sec_of_day(void)
+{
+  time_t t = time(nullptr) + (time_t) tslide * 3600;
+  struct tm *lt = localtime(&t);
+  if (lt == nullptr)
+    return 43200;
+  return lt->tm_hour * 3600 + lt->tm_min * 60 + lt->tm_sec;
+}
+
+static const char *tod_phase_name(int mode)
+{
+  switch (mode) {
+  case TOD_MORNING: return "morning";
+  case TOD_DAY: return "day";
+  case TOD_EVENING: return "evening";
+  case TOD_NIGHT: return "night";
+  default: return "day";
+  }
+}
+
+static int tod_parse_mode(const char *s, int allow_on)
+{
+  if (!std::strcmp(s, "off")) return TOD_OFF;
+  if (allow_on && !std::strcmp(s, "on")) return TOD_ON;
+  if (!std::strcmp(s, "morning")) return TOD_MORNING;
+  if (!std::strcmp(s, "day")) return TOD_DAY;
+  if (!std::strcmp(s, "evening")) return TOD_EVENING;
+  if (!std::strcmp(s, "night")) return TOD_NIGHT;
+  return -1;
+}
+
+/* 実効モードの記述子。kind: 0=off 1=auto 2=fixed 3=flow 4=clock */
+typedef struct tod_eff_t {
+  int kind;
+  int mode;
+  TodOverride ov;
+} TodEff;
+
+static TodEff tod_eff_from_mode(int mode)
+{
+  TodEff e;
+  std::memset(&e, 0, sizeof(e));
+  if (mode == TOD_ON) {
+    e.kind = 1;
+  } else if (mode == TOD_OFF || mode < 0) {
+    e.kind = 0;
+  } else {
+    e.kind = 2;
+    e.mode = mode;
+  }
+  return e;
+}
+
+static TodEff tod_eff_from_ov(const TodOverride *ov)
+{
+  TodEff e;
+  std::memset(&e, 0, sizeof(e));
+  e.ov = *ov;
+  if (ov->kind == TOD_OV_FLOW) {
+    e.kind = 3;
+  } else if (ov->kind == TOD_OV_CLOCK) {
+    e.kind = 4;
+  } else if (ov->mode == TOD_OFF) {
+    e.kind = 0;
+  } else {
+    e.kind = 2;
+    e.mode = ov->mode;
+  }
+  return e;
+}
+
+static int tod_center_area(int n)
+{
+  int x, y, d;
+  scene_origin(n, &x, &y, &d);
+  if (x < 0 || x >= world_w || y < 0 || y >= world_h)
+    return -1;
+  return map[y][x].area;
+}
+
+static TodEff tod_resolve(int n, int area_idx)
+{
+  int code = -1;
+  int base_mode, base_var, base_var_mode;
+  if (area_idx >= 0 && area_idx < 256)
+    code = tod_area_code[area_idx];
+  if (n >= 1 && n < MAX_NTTYS && code >= 0
+      && tod_area_self_ov[n][code].kind != TOD_OV_NONE)
+    return tod_eff_from_ov(&tod_area_self_ov[n][code]);
+  if (n >= 1 && n < MAX_NTTYS && tod_self_ov[n].kind != TOD_OV_NONE)
+    return tod_eff_from_ov(&tod_self_ov[n]);
+  if (area_idx >= 0 && area_idx < flr_max && fld[area_idx].tod_mode >= 0) {
+    base_mode = fld[area_idx].tod_mode;
+    base_var = fld[area_idx].tod_var;
+    base_var_mode = fld[area_idx].tod_var_mode;
+  } else {
+    base_mode = tod_wild_mode;
+    base_var = tod_wild_var;
+    base_var_mode = tod_wild_var_mode;
+  }
+  if (base_var >= 0 && n >= 1 && n < MAX_NTTYS
+      && var_value(n, base_var) != 0)
+    return tod_eff_from_mode(base_var_mode);
+  if (code >= 0 && tod_area_ov[code].kind != TOD_OV_NONE)
+    return tod_eff_from_ov(&tod_area_ov[code]);
+  if (base_mode == TOD_ON && tod_world_ov.kind != TOD_OV_NONE)
+    return tod_eff_from_ov(&tod_world_ov);
+  return tod_eff_from_mode(base_mode);
+}
+
+/* 送信済み判定用の署名。auto の sec や flow の elapsed のような
+   毎回変わる値は含めない (含めると地図送信のたびに送り直す)。 */
+static void tod_signature(const TodEff *e, char *buf, int size)
+{
+  int i, pos;
+  switch (e->kind) {
+  case 1:
+    snprintf(buf, size, "auto");
+    break;
+  case 2:
+    snprintf(buf, size, "fixed %s", tod_phase_name(e->mode));
+    break;
+  case 3:
+    pos = snprintf(buf, size, "flow %lld %ld %s",
+                   e->ov.start_ms, e->ov.dur_ms,
+                   e->ov.then_auto ? "auto" : "hold");
+    for (i = 0; i < e->ov.nphase && pos < size - 16; i++)
+      pos += snprintf(buf + pos, size - pos, " %s",
+                      tod_phase_name(e->ov.phases[i]));
+    break;
+  case 4:
+    snprintf(buf, size, "clock %d %lld", e->ov.clock_sec, e->ov.start_ms);
+    break;
+  default:
+    snprintf(buf, size, "off");
+    break;
+  }
+}
+
+void tod_send(int n, int fade_ms)
+{
+  char buf[384], sig[192];
+  TodEff e;
+  int i, pos;
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  if (!(cd[n].modef & MD_TOD))
+    return;
+  if (fade_ms < 0)
+    fade_ms = 0;
+  e = tod_resolve(n, tod_center_area(n));
+  tod_signature(&e, sig, sizeof(sig));
+  CPYSTR(tod_last_sig[n], sig);
+  switch (e.kind) {
+  case 1:
+    snprintf(buf, sizeof(buf), "#fx tod auto %d %d\n",
+             tod_sec_of_day(), fade_ms);
+    break;
+  case 2:
+    snprintf(buf, sizeof(buf), "#fx tod fixed %s %d\n",
+             tod_phase_name(e.mode), fade_ms);
+    break;
+  case 3: {
+    long elapsed = (long) (tod_now_ms() - e.ov.start_ms);
+    if (elapsed < 0)
+      elapsed = 0;
+    pos = snprintf(buf, sizeof(buf), "#fx tod flow %d %ld %ld %s",
+                   tod_sec_of_day(), elapsed, e.ov.dur_ms,
+                   e.ov.then_auto ? "auto" : "hold");
+    for (i = 0; i < e.ov.nphase && pos < (int) sizeof(buf) - 16; i++)
+      pos += snprintf(buf + pos, sizeof(buf) - pos, " %s",
+                      tod_phase_name(e.ov.phases[i]));
+    snprintf(buf + pos, sizeof(buf) - pos, "\n");
+    break;
+  }
+  case 4: {
+    long sec = e.ov.clock_sec
+      + (long) ((tod_now_ms() - e.ov.start_ms) / 1000);
+    sec %= 86400;
+    if (sec < 0)
+      sec += 86400;
+    snprintf(buf, sizeof(buf), "#fx tod clock %ld %d\n", sec, fade_ms);
+    break;
+  }
+  default:
+    snprintf(buf, sizeof(buf), "#fx tod off %d\n", fade_ms);
+    break;
+  }
+  check_write(n, buf);
+}
+
+void tod_maybe_send(int n)
+{
+  char sig[192];
+  TodEff e;
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  if (!(cd[n].modef & MD_TOD))
+    return;
+  e = tod_resolve(n, tod_center_area(n));
+  tod_signature(&e, sig, sizeof(sig));
+  if (std::strcmp(sig, tod_last_sig[n]) != 0)
+    tod_send(n, 1000);
+}
+
+void tod_clear_player(int n)
+{
+  if (n < 1 || n >= MAX_NTTYS)
+    return;
+  std::memset(&tod_self_ov[n], 0, sizeof(TodOverride));
+  std::memset(tod_area_self_ov[n], 0, sizeof(tod_area_self_ov[n]));
+  tod_self_chip[n] = nullptr;
+  std::memset(tod_area_self_chip[n], 0, sizeof(tod_area_self_chip[n]));
+  CPYSTR(tod_last_sig[n], "off");
+}
+
+char *tod_effective_mapset(int n, int area_idx)
+{
+  int code = -1;
+  if (area_idx >= 0 && area_idx < 256)
+    code = tod_area_code[area_idx];
+  if (n >= 1 && n < MAX_NTTYS) {
+    if (code >= 0 && tod_area_self_chip[n][code] != nullptr)
+      return tod_area_self_chip[n][code];
+    if (tod_self_chip[n] != nullptr)
+      return tod_self_chip[n];
+  }
+  if (code >= 0 && tod_area_chip[code] != nullptr)
+    return tod_area_chip[code];
+  if (area_idx >= 0 && area_idx < flr_max)
+    return fld[area_idx].mapset;
+  return nullptr;
+}
+
+void tod_send_mapset(int n)
+{
+  char buf[256];
+  const char *ms;
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  ms = tod_effective_mapset(n, tod_center_area(n));
+  snprintf(buf, sizeof(buf), "#mapset %s\n", ms != nullptr ? ms : "default");
+  check_write(n, buf);
+}
+
+static void tod_refresh_player(int n, int fade_ms)
+{
+  if (n < 1 || n >= MAX_NTTYS || cd[n].fd == -1)
+    return;
+  tod_send(n, fade_ms);
+  tod_send_mapset(n);
+  reflesh_last_map[n] = 1;
+  print_map(n, 0);
+}
+
+void tod_refresh_all(int fade_ms)
+{
+  int n;
+  for (n = 1; n < MAX_NTTYS; n++)
+    if (cd[n].fd != -1 && cd[n].type)
+      tod_refresh_player(n, fade_ms);
+}
+
+/* phi.fd の :D 行を読む。load_fd から呼ばれる。
+   書式: :D * on / :D NN on|off|morning|day|evening|night
+         :D NN night z03 day (クエスト条件。全体変数 x03 も可) */
+static void tod_load_fd_line(char *buf, int *ary)
+{
+  char *p = buf + 2;
+  char tok[64], tok2[64], tok3[64];
+  int code = -2, mode, var = -1, var_mode = TOD_OFF;
+  SKIP_SPACE(p);
+  if (*p == '*') {
+    code = -1;
+    p++;
+  } else {
+    code = hexadecimal_load(2, &p);
+  }
+  SKIP_SPACE(p);
+  loadstr(tok, &p, ' ', (int) sizeof(tok));
+  mode = tod_parse_mode(tok, 1);
+  if (mode < 0) {
+    char logbuf[192];
+    snprintf(logbuf, sizeof(logbuf), "phi.fd   : bad :D line: %s", buf);
+    log_print(logbuf);
+    return;
+  }
+  SKIP_SPACE(p);
+  if (*p != '\0' && *p != '\n') {
+    char *q = p;
+    loadstr(tok2, &p, ' ', (int) sizeof(tok2));
+    SKIP_SPACE(p);
+    loadstr(tok3, &p, ' ', (int) sizeof(tok3));
+    var_mode = tod_parse_mode(tok3, 1);
+    var = varno_load(&q);
+    if (var < 0 || var_mode < 0) {
+      char logbuf[192];
+      snprintf(logbuf, sizeof(logbuf), "phi.fd   : bad :D line: %s", buf);
+      log_print(logbuf);
+      return;
+    }
+  }
+  if (code == -1) {
+    tod_wild_mode = mode;
+    tod_wild_var = var;
+    tod_wild_var_mode = var_mode;
+  } else if (code >= 0 && code < 256 && ary[code] >= 0) {
+    fld[ary[code]].tod_mode = mode;
+    fld[ary[code]].tod_var = var;
+    fld[ary[code]].tod_var_mode = var_mode;
+  }
+  /* 地図に無いエリアへの指定は :S と同じく無視する */
+}
+
+static void tod_log_bad(const char *arg)
+{
+  char logbuf[384];
+  snprintf(logbuf, sizeof(logbuf), "tod      : bad action 71: %s",
+           arg != nullptr ? arg : "(null)");
+  log_print(logbuf);
+}
+
+static int tod_chip_name_ok(const char *s)
+{
+  int i, len = (int) std::strlen(s);
+  if (len < 1 || len > 31)
+    return 0;
+  for (i = 0; i < len; i++) {
+    char c = s[i];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+      return 0;
+  }
+  return 1;
+}
+
+/* スイッチ動作71 / :A payload z / Lua dm.fx.tod・chip の共通実行部。
+   n は起動したキャラ (条件91 では 0)。 */
+void tod_action(int n, const char *arg)
+{
+  char buf[512];
+  char tok[16][64];
+  int ntok = 0, i, is_chip, target, code = -1, fade_ms = 1000;
+  char *p;
+  /* target: 0=self 1=area-self 2=area 3=all 4=world */
+  char sig_before[MAX_NTTYS][192];
+  TodOverride ov;
+  char *chip_name = nullptr;
+  int clear_ov = 0;
+
+  if (arg == nullptr)
+    return;
+  std::strncpy(buf, arg, sizeof(buf) - 1);
+  buf[sizeof(buf) - 1] = '\0';
+  p = buf;
+  while (ntok < 16) {
+    SKIP_SPACE(p);
+    if (*p == '\0')
+      break;
+    loadstr(tok[ntok], &p, ' ', (int) sizeof(tok[ntok]));
+    if (tok[ntok][0] == '\0')
+      break;
+    ntok++;
+  }
+  if (ntok < 3) {
+    tod_log_bad(arg);
+    return;
+  }
+  if (!std::strcmp(tok[0], "tod"))
+    is_chip = 0;
+  else if (!std::strcmp(tok[0], "chip"))
+    is_chip = 1;
+  else {
+    tod_log_bad(arg);
+    return;
+  }
+  i = 1;
+  if (!std::strcmp(tok[i], "self")) {
+    target = 0;
+    i++;
+  } else if (!std::strcmp(tok[i], "area-self")
+             || !std::strcmp(tok[i], "area")) {
+    char *end;
+    target = (tok[i][4] == '-') ? 1 : 2;
+    i++;
+    if (i >= ntok) {
+      tod_log_bad(arg);
+      return;
+    }
+    code = (int) std::strtol(tok[i], &end, 16);
+    if (*end != '\0' || code < 0 || code > 255
+        || tod_area_index[code] < 0) {
+      tod_log_bad(arg);
+      return;
+    }
+    i++;
+  } else if (!std::strcmp(tok[i], "all")) {
+    target = 3;
+    i++;
+  } else if (!std::strcmp(tok[i], "world")) {
+    target = 4;
+    i++;
+  } else {
+    tod_log_bad(arg);
+    return;
+  }
+  if ((target == 0 || target == 1)
+      && (n < 1 || n >= MAX_NTTYS)) {
+    /* 条件91・NPC 起動では self 系は使えない */
+    tod_log_bad(arg);
+    return;
+  }
+  if (is_chip && target == 4) {
+    tod_log_bad(arg);
+    return;
+  }
+  if (i >= ntok) {
+    tod_log_bad(arg);
+    return;
+  }
+
+  std::memset(&ov, 0, sizeof(ov));
+  ov.fade_ms = 1000;
+  if (is_chip) {
+    if (!std::strcmp(tok[i], "auto")) {
+      clear_ov = 1;
+    } else if (tod_chip_name_ok(tok[i])) {
+      chip_name = findstr(tok[i]);
+    } else {
+      tod_log_bad(arg);
+      return;
+    }
+  } else if (!std::strcmp(tok[i], "auto")) {
+    clear_ov = 1;
+    i++;
+    if (i < ntok)
+      fade_ms = std::atoi(tok[i]);
+  } else if (!std::strcmp(tok[i], "flow")) {
+    char *q, *seg;
+    if (target == 1 || target == 2) {
+      tod_log_bad(arg);
+      return;
+    }
+    i++;
+    if (i + 1 >= ntok) {
+      tod_log_bad(arg);
+      return;
+    }
+    ov.kind = TOD_OV_FLOW;
+    ov.start_ms = tod_now_ms();
+    q = tok[i];
+    while (q != nullptr && ov.nphase < 8) {
+      seg = std::strchr(q, '>');
+      if (seg != nullptr)
+        *seg = '\0';
+      ov.phases[ov.nphase] = tod_parse_mode(q, 0);
+      if (ov.phases[ov.nphase] < TOD_MORNING) {
+        tod_log_bad(arg);
+        return;
+      }
+      ov.nphase++;
+      q = (seg != nullptr) ? seg + 1 : nullptr;
+    }
+    if (ov.nphase < 2) {
+      tod_log_bad(arg);
+      return;
+    }
+    i++;
+    ov.dur_ms = std::atol(tok[i]);
+    if (ov.dur_ms <= 0) {
+      tod_log_bad(arg);
+      return;
+    }
+    i++;
+    ov.then_auto = 0;
+    if (i < ntok && !std::strcmp(tok[i], "then")) {
+      i++;
+      if (i < ntok && !std::strcmp(tok[i], "auto"))
+        ov.then_auto = 1;
+      else if (i >= ntok || std::strcmp(tok[i], "hold") != 0) {
+        tod_log_bad(arg);
+        return;
+      }
+    }
+    fade_ms = 0;
+  } else if (!std::strcmp(tok[i], "clock")) {
+    int hh, mm;
+    char *colon;
+    if (target == 1 || target == 2) {
+      tod_log_bad(arg);
+      return;
+    }
+    i++;
+    if (i >= ntok || (colon = std::strchr(tok[i], ':')) == nullptr) {
+      tod_log_bad(arg);
+      return;
+    }
+    hh = std::atoi(tok[i]);
+    mm = std::atoi(colon + 1);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+      tod_log_bad(arg);
+      return;
+    }
+    ov.kind = TOD_OV_CLOCK;
+    ov.clock_sec = hh * 3600 + mm * 60;
+    ov.start_ms = tod_now_ms();
+    i++;
+    if (i < ntok)
+      fade_ms = std::atoi(tok[i]);
+  } else {
+    int mode = tod_parse_mode(tok[i], 0);
+    if (mode < 0) {
+      tod_log_bad(arg);
+      return;
+    }
+    ov.kind = TOD_OV_FIXED;
+    ov.mode = mode;
+    i++;
+    if (i < ntok)
+      fade_ms = std::atoi(tok[i]);
+  }
+  if (fade_ms < 0)
+    fade_ms = 0;
+  ov.fade_ms = fade_ms;
+
+  for (i = 1; i < MAX_NTTYS; i++)
+    CPYSTR(sig_before[i], tod_last_sig[i]);
+
+  if (is_chip) {
+    switch (target) {
+    case 0: tod_self_chip[n] = clear_ov ? nullptr : chip_name; break;
+    case 1: tod_area_self_chip[n][code] = clear_ov ? nullptr : chip_name; break;
+    case 2: tod_area_chip[code] = clear_ov ? nullptr : chip_name; break;
+    case 3:
+      for (i = 1; i < MAX_NTTYS; i++)
+        if (cd[i].fd != -1)
+          tod_self_chip[i] = clear_ov ? nullptr : chip_name;
+      break;
+    }
+  } else {
+    switch (target) {
+    case 0:
+      if (clear_ov)
+        std::memset(&tod_self_ov[n], 0, sizeof(TodOverride));
+      else
+        tod_self_ov[n] = ov;
+      break;
+    case 1:
+      if (clear_ov)
+        std::memset(&tod_area_self_ov[n][code], 0, sizeof(TodOverride));
+      else
+        tod_area_self_ov[n][code] = ov;
+      break;
+    case 2:
+      if (clear_ov)
+        std::memset(&tod_area_ov[code], 0, sizeof(TodOverride));
+      else
+        tod_area_ov[code] = ov;
+      break;
+    case 3:
+      for (i = 1; i < MAX_NTTYS; i++)
+        if (cd[i].fd != -1) {
+          if (clear_ov)
+            std::memset(&tod_self_ov[i], 0, sizeof(TodOverride));
+          else
+            tod_self_ov[i] = ov;
+        }
+      break;
+    case 4:
+      if (clear_ov)
+        std::memset(&tod_world_ov, 0, sizeof(TodOverride));
+      else
+        tod_world_ov = ov;
+      break;
+    }
+  }
+
+  /* 実効モードが変わった人へだけ、指定フェードで送り直す。
+     チップ変更は中心の #mapset と地図再送も行う (Philly でも効く)。 */
+  for (i = 1; i < MAX_NTTYS; i++) {
+    char sig[192];
+    TodEff e;
+    if (cd[i].fd == -1 || !cd[i].type)
+      continue;
+    e = tod_resolve(i, tod_center_area(i));
+    tod_signature(&e, sig, sizeof(sig));
+    if (is_chip) {
+      if (target == 0 || target == 1) {
+        if (i == n)
+          tod_refresh_player(i, fade_ms);
+      } else {
+        tod_refresh_player(i, fade_ms);
+      }
+    } else if (std::strcmp(sig, sig_before[i]) != 0) {
+      tod_send(i, fade_ms);
+    }
+  }
+}
+
 void   load_fd()
 {
   int    x, y, i, j;
@@ -4178,6 +4850,20 @@ void   load_fd()
     }
   }
   flr_max = j;
+  /* 時間帯: エリアコードと fld 添字の対応表。共有上書きは
+     Load fd で消える (永久変化は :D 宣言で持つ)。 */
+  for (i = 0; i < 256; i++) {
+    tod_area_index[i] = ary[i];
+    tod_area_code[i] = -1;
+    std::memset(&tod_area_ov[i], 0, sizeof(TodOverride));
+    tod_area_chip[i] = nullptr;
+  }
+  for (i = 0; i < 256; i++)
+    if (ary[i] >= 0)
+      tod_area_code[ary[i]] = i;
+  tod_wild_mode = -1;
+  tod_wild_var = -1;
+  tod_wild_var_mode = 0;
   for (y = 0; y < world_h; y++) { /* エリア番号変換 */
     for (x = 0; x < world_w; x++) {
       map[y][x].area = (unsigned char) ary[map[y][x].area];
@@ -4204,6 +4890,9 @@ void   load_fd()
     fld[i].bgm[0] = ' ';
     fld[i].bgm[1] = '\0';
     /** end **/
+    fld[i].tod_mode = -1;
+    fld[i].tod_var = -1;
+    fld[i].tod_var_mode = 0;
     fld[i].fin = -1;
     fld[i].fout = -1;
     fld[i].fexist = -1;
@@ -4226,7 +4915,9 @@ void   load_fd()
       /** psp6 by aleph **/
       /** cv(#version-cli) > 05100006以降で有効 **/
 
-             if (buf[1] == 'S') { /* parts-set */
+             if (buf[1] == 'D') { /* 時間帯 (PHIDM NEO extension) */
+  tod_load_fd_line(buf.data(), ary);
+      } else if (buf[1] == 'S') { /* parts-set */
   p = buf.data() + 2;
   i = hexadecimal_load(2, &p);
   if (i >= 0 && ary[i] >= 0) { /* bug fix 20000802 */
@@ -4371,6 +5062,9 @@ void   load_fd()
   }
   efclose(fp);
   }
+  /* Load fd 時は接続中の全員へ時間帯・チップを送り直す
+     (起動時は接続が無いので何もしない)。 */
+  tod_refresh_all(1000);
 }
 
 void   free_fd(){
@@ -5208,6 +5902,7 @@ void   load_td_swt()
       case 68:    /* FX スイッチ (PHIDM NEO extension) */
       case 69:    /* FX スイッチ: 効果音 (PHIDM NEO extension) */
       case 70:    /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+      case 71:    /* 時間帯・マップチップ変更 (PHIDM NEO extension) */
       case 72:    /* 幻影ビュー (PHIDM NEO extension) */
   SKIP_SPACE(p);
   if (*p == '\"') {
@@ -8976,6 +9671,9 @@ int   load_switch(int n, int sx, int sy, int f)
     case 70:    /* FX: BGM変更 (PHIDM NEO extension) */
       fx_switch_action(n, 70, swtd[cn][lpt++].dp);
       break;
+    case 71:    /* 時間帯・マップチップ変更 (PHIDM NEO extension) */
+      tod_action(n, swtd[cn][lpt++].dp);
+      break;
     case 72:    /* 幻影ビュー (PHIDM NEO extension) */
       scene_action(n, swtd[cn][lpt++].dp);
       break;
@@ -10556,6 +11254,7 @@ void   str_gc()
   case 68:  /* FX スイッチ (PHIDM NEO extension) */
   case 69:  /* FX スイッチ: 効果音 (PHIDM NEO extension) */
   case 70:  /* FX スイッチ: BGM変更 (PHIDM NEO extension) */
+  case 71:  /* 時間帯・マップチップ変更 (PHIDM NEO extension) */
   case 72:  /* 幻影ビュー (PHIDM NEO extension) */
     if ((dp = swtd[i][j++].dp) != nullptr) {
       findstrdata(dp)->c = -1;

@@ -176,11 +176,11 @@ void   set_view7(int n)
 		for (j = 0; j < 4; j++) {
 			if (mapuse[j]==0) {
 				mapuse[j] = 1;
-				mapset[j] = fld[view7[oy+sp][ox+3].area].mapset;
+				mapset[j] = tod_effective_mapset(n, view7[oy+sp][ox+3].area);
 				view7[oy+sp][ox+3].area=j;
 				break;
 			}
-			if (mapset[j] == fld[view7[oy+sp][ox+3].area].mapset) {
+			if (mapset[j] == tod_effective_mapset(n, view7[oy+sp][ox+3].area)) {
 				view7[oy+sp][ox+3].area=j;
 				break;
 			}
