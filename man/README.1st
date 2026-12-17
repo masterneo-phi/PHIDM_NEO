@@ -14,3 +14,5 @@ README.euc と PATCH.euc をベースにしております。
 PHIDM NEO では、C 言語から C++ への移植に合わせて、追加機能の
 記述を各ファイルの中に加筆し、変化した事実を更新しています。
 NEO で追加された機能には (PHIDM NEO) の印が付いています。
+Universal (通常DM・Kuzu・Guran の統合、phi.opt / phi.variant)
+については configure.man を読んでください。
