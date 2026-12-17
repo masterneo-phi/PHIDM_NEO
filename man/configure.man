@@ -4,6 +4,14 @@ PHIDM NEO でも元の C 版と同様に configure.sh を使用します。
 質問への回答から phi_dm.cnf と Makefile(C++17 用、g++ 前提)が
 生成されます。
 
+PHIDM NEO Universal では、通常DM・Kuzu・Guran を同じ実行ファイルで
+動かせます。世界サイズ・Skill/NoSkill・言語・NPC/オブジェクト数・
+変数空間などはビルド時ではなく、世界フォルダの phi.opt で、変種
+(技表・数値・改造名) は phi.variant で定義します (後述)。Gateway と
+World Mediation は特殊DMのため対象外で、別パッケージのままです。
+configure.sh / phi_dm.cnf は、実行ファイル自体の上限と、phi.opt に
+書かれていない項目の既定値を決めるものになります。
+
 	 Select your system.
 	  1. BSD/Linux
             :
@@ -35,6 +43,8 @@ phi.tdが存在しない時 問い合わされます。
 
 縦(南北方向)のサイズを入れてください。範囲は 8～1000です。
 注！)横方向同様データとサイズが合っていないと データが壊れます。
+Universal では、ここで決まるのは確保上限 (MAX_X / MAX_Y) で、実際の
+世界サイズは起動時に phi.dd から自動判定されます (後述)。
 
 	 Input cdi-format separation
 	  0: No separate (default)
@@ -123,13 +133,16 @@ phi.ed など)がある場合は、初期データが自動で生成されます
 対応しています。
 
 
-	#define MAX_X		8
-	#define MAX_Y		8
+	#define MAX_X		1024
+	#define MAX_Y		1024
 
-世界の大きさです。MAX_X が横(東西方向)、MAX_Y が縦(南北方向)で、
-範囲は 8～1000です。
-注！)データとサイズが合っていないと 起動時にデータが壊れます。
-世界の大きさは phi.td ではなく、この phi_dm.cnf で指定します。
+世界の大きさの確保上限です。MAX_X が横(東西方向)、MAX_Y が
+縦(南北方向)です。同梱の phi_dm.cnf は 1024 / 1024 で、上限は
+1024x1024 です。Universal では実際の世界サイズは起動時に phi.dd の
+先頭行の幅とグリッド行数から自動判定され、phi.dd が無い新規世界は
+256x256 になります。phi.dd が上限を超える場合は、データを守るため
+起動を止めます。configure.sh で小さい値を選ぶと、その値が上限に
+なります。世界の大きさは phi.td ではなく phi.dd で決まります。
 
 
 	/* No CDI separation */
@@ -208,3 +221,128 @@ NPC総数を指定します。範囲は 1～32704です。
 
 DM(システム)メッセージの言語を指定します。
 DM_LANG_JP を define すると日本語、しなければ英語になります。
+
+
+●実行時設定 phi.opt (PHIDM NEO Universal)
+
+世界フォルダに置く「キー=値」形式のテキストで、# で始まる行は
+コメントです。未知のキーは無視されます。起動時にデータの読み込み
+より前に読まれるので、変更はサーバの再起動で反映されます。
+同梱の phi.opt / phi_guran.opt / phi_kuzu.opt がサンプルです
+(使うものを phi.opt という名前で世界フォルダに置きます)。
+ファイルが無い場合、またはキーが無い場合は既定値で動きます。
+同梱 phi_dm.cnf の既定では、通常DM・Skill・日本語・単一ログ
+(phi.log)、enemies=1024、objects=2048 です。
+数値が範囲外の場合は、上下限に丸められます。
+
+	noskill=1
+	lang=en
+	splitlog=1
+	domain_display=1
+	oldweapon=1
+	enemies=N
+	objects=N
+	c_backup=N
+	gflags=N
+	gvars=N
+	pvars=N
+	svars=N
+	onespace=N
+
+noskill=1 は NoSkill 動作 (戦闘計算でスキル値を使わない) です。
+無指定では Skill 動作です。技は Skill とは別物で、Guran / Kuzu は
+どちらも NoSkill 動作のため、サンプルでも noskill=1 になっています。
+
+lang=en は英語メッセージです。en 以外 (無指定を含む) は日本語です。
+
+splitlog=1 はログを月別ファイル phi_logs/YYYYMM.log に分けます。
+phi_logs フォルダが無ければ起動時に作成されます。無指定では
+phi.log 1ファイルに記録します。
+
+domain_display=1 は接続ログにクライアントのドメイン名を表示
+します。無指定では IP のみ表示します。
+
+oldweapon=1 は旧武器性能です。槍の長距離攻撃・カウンター・
+武器種ごとの特殊効果などを無効化する旧仕様で、phi.variant の
+変種変更とは別のものです。無指定では現行の戦闘計算です。
+
+enemies=N は NPC スロット数 (同時出現できる NPC の上限) です。
+範囲は 16～32704、無指定では phi_dm.cnf の MAX_ENEMIES
+(同梱は 1024) です。大きくするとメモリ使用量が増えます
+(1件あたり約2.3KB)。
+
+objects=N はオブジェクト数 (phi.od の :O 行数の上限) です。
+範囲は 16～65535、無指定では phi_dm.cnf の MAX_OBJECTS
+(同梱は 2048) です。世界の phi.od の行数より小さいと、超過分は
+読み込まれず起動時に警告が出ます。サンプル phi.opt は
+objects=1024 のため、CUBE や Murder Club のように :O 行が
+1000を超える世界では objects=2048 に上げてください。
+
+c_backup=N はキャラクタバックアップの保持数 (ゲート転送時に
+phi.bd へ残すキャラブロックの上限) です。範囲は 1～1024、
+無指定では phi_dm.cnf の C_BACKUP (同梱は 16) です。
+
+gflags=N は汎用フラグ数、gvars=N は汎用変数数 (x 変数) です。
+範囲はどちらも 16～65535、無指定ではどちらも 256
+(phi_dm.cnf の GFLAG_MAX / GVAR_MAX) です。変数空間
+0x1000 (=4096) でビルドされていた世界 (グラン塔など、phi.swt が
+x100 以上の添字や 0x100 以上のフラグ番号を使う世界) では、
+gflags=4096 / gvars=4096 を置いてください。足りないと式評価で
+"swt err : Out of range of array." が出続けます。
+
+pvars=N は固有変数数 (y 変数)、svars=N は保存変数数 (z 変数)
+です。範囲はどちらも 16～65535、無指定ではどちらも 16
+(phi_dm.cnf の PVAR_MAX / SVAR_MAX) です。y/z が2桁16進
+(0x00～0xff) の1バイト空間前提の世界 (グラン塔など、phi.swt が
+za9 等 z10 以上の添字を使う世界) では pvars=256 / svars=256 を
+置いてください。足りないと gflags/gvars と同じく swt err が
+出続けます。なお svars を広げた分は、狭い設定へ戻すと
+読み捨てられ、保存し直すと消えます。
+
+onespace=N は1マスに入れるキャラ数です。範囲は 1～65535、
+無指定では 2 (phi_dm.cnf の MAX_CHRS_INONE) です。同じマスに
+3人以上重なる前提でビルドされていた世界では必要な数に
+設定してください。足りないと3人目以降がそのマスに埋め込まれず、
+#ex-chr-conflict が出ます。
+
+実例:
+	CUBE / Murder Club	objects=2048
+	グラン塔 (Guran)	noskill=1、gflags=4096、gvars=4096、
+				pvars=256、svars=256 (phi_guran.opt)
+	Kuzu			noskill=1 (phi_kuzu.opt)
+
+
+●変種定義 phi.variant (PHIDM NEO Universal)
+
+通常DM・Kuzu・Guran の違い (改造名、技コマンド表・技名表、
+数値パラメーター) は、phi.opt とは別のファイル phi.variant で
+定義します。プリセットが3種同梱されています。
+
+	phi.variant.normal	通常DM (既定値そのまま、改造名なし)
+	phi.variant.kuzu	Kuzu (KUZU ppoi)。Blade/Axe の技無効、
+				武器劣化率変更 (ATP が速く、ER が遅く劣化)、
+				属性名 DemonSaga / DragonSaga /
+				ElementSaga / GodSaga
+	phi.variant.guran	Guran (Rogue&Gifu 技強化版)。技表の
+				差し替え、技効果量の増加、ダメージ式・
+				クリティカル式の変更、DFP/MRP 相互半減
+
+使うプリセットを世界フォルダへ phi.variant という名前でコピー
+してください。phi.variant が無ければ通常DMの既定で起動します。
+中身はテキストで、改造名や数値、技表を書き換えて独自の変種も
+作れます。文字コードは他の世界データと同じ CP932 (Shift_JIS)
+です。書かれていない項目は通常DMの既定値になり、不正な行・値は
+警告ログを出して既定値で続行します。
+
+定義できる項目は、name (改造名、色タグ可、上限127バイト)、
+dr_multiplier / dr_complexity_bonus / cross_dampen、
+dmg_denominator / dmg_coef_default /
+dmg_coef_tp_<武器種> / dmg_coef_otp_<武器種> (値 none で
+未指定に戻す)、crit_add_base / crit_add_div /
+crit_special_base / crit_special_div、
+degrade_atp / degrade_er (分子/分母)、
+tech_disable (技を無効化する武器種、カンマ区切り)、
+ae_saga1～ae_saga4 (Saga系属性名、上限15バイト)、
+[techniques] / [technique_names] の技コマンド表・技名表
+(武器種ごとに | 区切りで最大13件) です。
+書式の詳細はプリセットファイル内のコメントを読んでください。

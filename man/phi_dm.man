@@ -28,6 +28,13 @@ phi_dm には以下のオプションをつけることができます。
         phi.swt         スイッチのデータ
         phi.ad          マスターキャラの権限のデータ
         phi.od          オブジェクトのデータ
+        phi.opt         実行時設定 (Universal、
+                        configure.man 参照)
+        phi.variant     変種定義 (通常/Kuzu/Guran、
+                        configure.man 参照)
+        phi.variant.normal / .kuzu / .guran
+                        変種プリセット (コピーして
+                        phi.variant という名前で使う)
         backup/         異常終了時のデータファイル退避場所
         phi_docs/       看板の内容ファイルが置かれるディレクトリ
         phi_graphics/   FX 演出の画像置き場 (PHIDM NEO v1.11)
@@ -63,6 +70,11 @@ phi_dm には以下のオプションをつけることができます。
         #ex-switch eagleeye=form Eagle eye をフォーム形式で要求する
         #ex-switch fx=1          FX 演出の受信を申告する
                                  (PHIDM NEO v1.11)
+        #ex-switch height=1      高さ行 (#m57 H / #m121 H) の
+                                 受信を申告する。申告しない
+                                 クライアントには送られず、
+                                 送信内容は従来と変わらない
+                                 (PHIDM NEO v1.13、phidd.man 参照)
         #ex-switch pet=1         ペット表示 (#ex-pet) の受信を
                                  申告する (PHIDM NEO v2.0)
         #ex-switch job=1         職業・性別表示 (#ex-job) の受信
@@ -74,7 +86,32 @@ phi_dm には以下のオプションをつけることができます。
                                  送られる (Philly 等の従来
                                  クライアントで透明にならず、
                                  占有範囲が見た目と一致する
-                                 ため)
+                                 ため) (PHIDM NEO v2.5.4、
+                                 phied.man 参照)
+        #ex-switch edge=1        境界通行の境界行 (#m57 E /
+                                 #m121 E) の受信を申告する。
+                                 申告しないクライアント
+                                 (Philly 等) には境界の位置へ
+                                 崖の縁 / 柵の合成オブジェが
+                                 送られる (PHIDM NEO v2.6.0、
+                                 phidd.man 参照)
+        #ex-switch scene=1       幻影ビューの通知 (#fx scene
+                                 on/off) の受信を申告する。
+                                 オートマッピング記録の抑止等に
+                                 使われる。地図自体は通常の
+                                 プロトコルのまま送られるので、
+                                 申告しないクライアントでも
+                                 表示される (PHIDM NEO v2.6.0、
+                                 phiswt.man 動作72 参照)
+        #ex-switch tod=1         時間帯の通知 (#fx tod ...) の
+                                 受信を申告する。サーバは実効
+                                 モードだけを送り、境界の
+                                 フェードはクライアントが自分の
+                                 時計で進める。申告しない
+                                 クライアント (Philly 等) の
+                                 見え方は変わらない
+                                 (PHIDM NEO v2.7.0、phifd.man の
+                                 :D と phiswt.man 動作71 参照)
         #ex-switch fastmove=1    高速移動を申告する。申告した
                                  セッションのコマンドは tick の
                                  合間にも処理され、移動の応答が
