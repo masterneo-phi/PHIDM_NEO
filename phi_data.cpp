@@ -36,6 +36,7 @@
 #include  "phi_class.h" /* PHIDM NEO extension: phi.class (Lua) */
 #include  "phi_obj.h"
 #include  "phi_m57.h"
+#include  "phi_m121.h" /* deadzone_world (:U NM) */
 #include  "ext_data.h"
 #include  "ext_item.h"
 #include  "new_command.h"
@@ -5094,9 +5095,22 @@ void   load_td_gate()
     exit(1);
   }
   gatemax = 0;
+  deadzone_world = 0; /* :U NM の有無は読み直しのたびに判定する */
   for (;;) {      /* データ数調査 */
     if (efgets(buf.data(), 255, fp) == nullptr)
       break;
+    if (buf[0] == ':' && buf[1] == 'U') {
+      /* 新マップ許可 (:U NM。DZ は試作時の別名)。トークン単位で見る。 */
+      char *q = buf.data() + 2;
+      while (*q && *q != '\r' && *q != '\n') {
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '\r' || *q == '\n' || *q == '\0') break;
+        if (((q[0] == 'N' && q[1] == 'M') || (q[0] == 'D' && q[1] == 'Z')) &&
+            (q[2] == ' ' || q[2] == '\t' || q[2] == '\r' || q[2] == '\n' || q[2] == '\0'))
+          deadzone_world = 1;
+        while (*q && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n') q++;
+      }
+    }
     /* 最終行 (改行なし) も数える。読む段と食い違うと配列の外へ
        書く (c-bugs 4-15)。 */
     if (buf[0] != ':')
@@ -6661,6 +6675,7 @@ void   load_dd()
   chr_pos_psp_compati = 0;      /* m57 turn時のキャラ位置はPSP非互換 */
   turn_permission = 0;          /* turn/solid 切替え可 */
   mapsize_only55 = 0;           /* M57 許可 */
+  deadzone_world = 0;           /* 新マップは :U NM の世界だけ */
   flagsave = 0;                 /* snフラグ非保存 */
   deny_pk = 0;                  /* PK行為許可 */
   death_penalty = 0;            /* 死亡ペナルティ有 */
@@ -6891,7 +6906,8 @@ void   load_dd()
 	    if (*p == 'X')      dp_limitter = 0;
 	    else if (*p == 'O') dp_limitter = 1;
     }
-    if(*p=='M') degrade_by_magic = 1; /* 魔法ダメージでも鎧・アクセが欠ける add by NEO 20120212 */
+    if(*p=='M') degrade_by_magic = 1;
+    if(*p=='Z') deadzone_world = 1; /* デッドゾーンカメラ 21x15 許可 (PHIDM NEO extension) */ /* 魔法ダメージでも鎧・アクセが欠ける add by NEO 20120212 */
     p++;
     break;
   /* add for creature barrir 20000607 */
@@ -6954,6 +6970,11 @@ void   load_dd()
         multi_access = decimal_load(1,&p);
         break;
     }
+    p++;
+    break;
+  case 'N':
+    SKIP_SPACE(p);
+    if(*p=='M') deadzone_world = 1; /* 新マップ 21x15 許可 (PHIDM NEO extension) */
     p++;
     break;
   case 'P':

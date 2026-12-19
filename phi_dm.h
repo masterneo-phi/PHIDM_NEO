@@ -17,7 +17,7 @@ extern int    opt_lang_en;
 
 /*	   v509ewl21+fix2 -> v509ewl21+fix2+psp6+QSCP -> v5x-010  */
 /*	   v5x-010 release 13 test8 -> v5y rel.0 test1	*/
-#define PHI_VERSION "v5z release v2.7.0 Uni /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
+#define PHI_VERSION "v5z release v2.8.0 Uni /*color=teal*/PHIDM NEO/*.*/ /*color=red*/'Nymphicus hollandicus'/*.*/"	/* クライアント表示：任意長 */
 
 #define PHI_DM_VERS "v5x:011:0005:38"		 /* DM種別通知：任意長 */
 #define PHI_PROT_VERS "05115000" /* プロトコルバージョン：８桁 */
@@ -777,6 +777,7 @@ extern int    opt_lang_en;
 #define MD_EDGE 0x2000 /* 境界通行の申告 (#ex-switch edge=1) */
 #define MD_SCENE 0x4000 /* 幻影ビュー通知の申告 (#ex-switch scene=1) */
 #define MD_TOD   0x20000 /* 時間帯通知の申告 (#ex-switch tod=1) (PHIDM NEO extension) */
+#define MD_DEADZONE 0x40000 /* デッドゾーンカメラ申告 (#ex-switch deadzone=1) 試作 */
 
 /* 境界通行の種類 (MapData.edge_r / edge_d の下位 3 ビット) */
 #define EDGE_NONE        0

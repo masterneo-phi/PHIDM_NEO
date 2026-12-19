@@ -28,6 +28,7 @@
 #include "phi_data.h"
 #include "phi_str.h"
 #include "phi_m57.h"
+#include "phi_m121.h"
 #include "phi_class.h" /* pet system: #ex-pet senders (PHIDM NEO extension) */
 #include "ext_data.h"
 
@@ -66,6 +67,11 @@ int func_analyze_ex(int n, char *p)
                             static_cast<int>(property.size()), value.data(),
                             static_cast<int>(value.size()))) {
             if (std::strcmp(property.data(), "size") == 0) {
+                if (std::strcmp(value.data(), "315") != 0) {
+                    /* 7x7 / 11x11 等へ切り替えたら新マップを解除する。 */
+                    cd[n].modef &= ~MD_DEADZONE;
+                    deadzone_reset(n);
+                }
                 if (std::strcmp(value.data(), "57") == 0) {
                     if (mapsize_only55) {
                         /* 57 桁地図を許可しない世界では断る。 */
@@ -96,6 +102,33 @@ int func_analyze_ex(int n, char *p)
                     } else {
                         cd[n].modef |= MD_M121;
                         cd[n].modef &= ~MD_M57;
+                        check_write(n, "#ex-map size=121\n");
+                        send_name_if_cg_changed(n, cd[n].name);
+                    }
+                } else if (std::strcmp(value.data(), "315") == 0) {
+                    /* 新マップ 21x15。phi.td の :U NM で許可された
+                     * 世界だけ受け付け、無い世界では 11x11 へ落として
+                     * size=121 と返す。クライアントはこの返事で
+                     * 非対応を判定して 11x11 モードへ自動で移る。 */
+                    if (mapsize_only55) {
+                        cd[n].modef &= ~MD_M57;
+                        cd[n].modef &= ~MD_M121;
+                        cd[n].modef &= ~MD_DEADZONE;
+                        deadzone_reset(n);
+                        check_write(n, "#ex-map size=no\n");
+                        send_name_if_cg_changed(n, CHRGRA(n));
+                    } else if (deadzone_world) {
+                        cd[n].modef |= MD_M121;
+                        cd[n].modef |= MD_DEADZONE;
+                        cd[n].modef &= ~MD_M57;
+                        deadzone_reset(n);
+                        check_write(n, "#ex-map size=315\n");
+                        send_name_if_cg_changed(n, cd[n].name);
+                    } else {
+                        cd[n].modef |= MD_M121;
+                        cd[n].modef &= ~MD_M57;
+                        cd[n].modef &= ~MD_DEADZONE;
+                        deadzone_reset(n);
                         check_write(n, "#ex-map size=121\n");
                         send_name_if_cg_changed(n, cd[n].name);
                     }
@@ -216,6 +249,26 @@ int func_analyze_ex(int n, char *p)
                     cd[n].modef |= MD_TOD;
                     check_write(n, "#ex-switch tod=1\n");
                     tod_send(n, 0);
+                }
+            } else if (std::strcmp(property.data(), "deadzone") == 0) {
+                /* デッドゾーンカメラ。phi.td の :U NM で許可された
+                 * 世界で申告したクライアントへだけ 21x15 (#m315) を
+                 * 送り、5x5 の中では地図固定・範囲外は出た軸だけ
+                 * 1 マス追う。許可の無い世界では deadzone=0 と断る。
+                 * 未申告 (Philly 等) は従来どおり。 */
+                if (std::strcmp(value.data(), "1") == 0 && deadzone_world) {
+                    cd[n].modef |= MD_DEADZONE;
+                    deadzone_reset(n);
+                    check_write(n, "#ex-switch deadzone=1\n");
+                    reflesh_last_map[n] = 1;
+                    print_map(n, 0);
+                } else {
+                    /* 0、または :U NM の無い世界への申告。 */
+                    cd[n].modef &= ~MD_DEADZONE;
+                    deadzone_reset(n);
+                    check_write(n, "#ex-switch deadzone=0\n");
+                    reflesh_last_map[n] = 1;
+                    print_map(n, 0);
                 }
             } else if (std::strcmp(property.data(), "job") == 0) {
                 if (std::strcmp(value.data(), "1") == 0) {

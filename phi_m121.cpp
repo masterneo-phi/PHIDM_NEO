@@ -7,6 +7,16 @@
  * 視界の形: 北固定 (solid) では自キャラが中心 (5,5)。回転 (turn)
  * では前方 +6・後方 -4、左右 ±5 (m81 の前方 5・後方 3 と同じ
  * 考え方を 11x11 に伸ばしたもの)。
+ *
+ * デッドゾーンカメラ (第164段→21x15 化): phi.td の :U に NM を
+ * 指定した世界で、#ex-map size=315 を要求し北固定の時だけ、
+ * 視界 21x15 (#m315) になり、カメラ中心から縦横 ±3 マス (7x7) の
+ * 中では地図を固定して自キャラが動き回り、範囲外へ出た軸だけ
+ * カメラが 1 マス追う。フレームには
+ * "#m315 C 自x 自y カメラ移動x カメラ移動y snap" を M 行の前に
+ * 付ける。視界判定の目はカメラ中心ではなく自キャラ位置に置く。
+ * :U NM の無い世界・幻影ビュー中・回転・未申告 (Philly 等) は
+ * 従来どおり 11x11 (#m121)。
  */
 
 #include <algorithm>
@@ -36,17 +46,96 @@ extern int reflesh_objects;
 
 #define UNSEE11(y,x)	{mapdata_clear(&(view11[(y)][(x)])); view11[(y)][(x)].tip = T_UNKNOWN;}
 
-/* 視界の大きさ。set_view11() が 121 セルを近い順に埋める。 */
-constexpr int kViewSize = 11;
-constexpr int kViewCells = kViewSize * kViewSize;
-constexpr int kCenter = 5;	/* 視界内の自キャラ列 (0 起点) */
+/* 視界の大きさ。通常 11x11、デッドゾーン時は 21x15。
+ * set_view11() がセルを目に近い順に埋める。view11 は最大寸法で
+ * 持ち、vw11/vh11/cx11/cy11 が現在の盤面を決める
+ * (cx11/cy11 = カメラ中心の画面内位置、cy は下から数える)。 */
+constexpr int kMaxViewW = 21;
+constexpr int kMaxViewH = 15;
+constexpr int kMaxViewCells = kMaxViewW * kMaxViewH;
+constexpr int kDzViewW = 21;
+constexpr int kDzViewH = 15;
+constexpr int kDzFree = 3; /* 自由範囲 7x7 = 中心から縦横 ±3 */
 
-static std::array<std::array<MapData, kViewSize>, kViewSize> view11; /* 9x9 map用 全キャラ共有 */
-static int sp11;		/* 視界内自キャラ行 turn(3)/solid(4) */
+static std::array<std::array<MapData, kMaxViewW>, kMaxViewH> view11;
+static int vw11 = 11;
+static int vh11 = 11;
+static int cx11 = 5;
+static int cy11 = 5; /* 旧 sp11 (turn では 4) */
+#define sp11 cy11
+#define kCenter cx11
 static int cmr11;	/* マップ方角 turn(キャラ方角)/solid(北) */
 
 static std::array<char *, 4> mapset11{};	/* マップセット(4組) */
 static std::array<int, 4> mapuse11{};
+
+/* デッドゾーンカメラ (第164段)。接続ごとにカメラ中心を持ち、
+ * 前回実際に送ったカメラ中心との差をクライアントへ知らせる
+ * (途中で送らずに戻っても差が残るようにするため)。 */
+static std::array<int, MAX_NTTYS> dz_cam_x{};
+static std::array<int, MAX_NTTYS> dz_cam_y{};
+static std::array<int, MAX_NTTYS> dz_cam_valid{};
+static std::array<int, MAX_NTTYS> dz_sent_x{};
+static std::array<int, MAX_NTTYS> dz_sent_y{};
+static std::array<int, MAX_NTTYS> dz_sent_valid{};
+/* 視界判定の目の位置 (カメラ中心からのずれ。oy は北が正)。 */
+static int eye_ox = 0;
+static int eye_oy = 0;
+
+void deadzone_reset(int n)
+{
+  if (n < 0 || n >= MAX_NTTYS)
+    return;
+  dz_cam_valid[n] = 0;
+  dz_sent_valid[n] = 0;
+}
+
+/* phi.td の :U NM で許可された世界かどうか (phi_data.cpp が読む)。 */
+int deadzone_world = 0;
+
+static int deadzone_active(int n)
+{
+  return deadzone_world && (cd[n].modef & MD_DEADZONE) &&
+         (cd[n].modef & MD_M57SOLID) && !scene_active(n);
+}
+
+/* 地図送信の原点。幻影ビューは演出カメラ、デッドゾーン申告時は
+ * 保持しているカメラ中心、それ以外は自キャラ位置。 */
+static void view_origin(int n, int *x, int *y, int *d)
+{
+  scene_origin(n, x, y, d);
+  if (scene_active(n))
+    return;
+  if (!deadzone_active(n)) {
+    deadzone_reset(n);
+    return;
+  }
+  if (!dz_cam_valid[n]) {
+    dz_cam_x[n] = cd[n].x;
+    dz_cam_y[n] = cd[n].y;
+    dz_cam_valid[n] = 1;
+    dz_sent_valid[n] = 0;
+  } else {
+    const int dx = cd[n].x - dz_cam_x[n];
+    const int dy = cd[n].y - dz_cam_y[n];
+    if (std::abs(dx) > kDzViewW / 2 || std::abs(dy) > kDzViewH / 2) {
+      /* 視界の外へ跳んだ時 (転送・階段等) はスライドさせず
+       * snap で自キャラ中心へ合わせ直す。 */
+      dz_sent_valid[n] = 0;
+      dz_cam_x[n] = cd[n].x;
+      dz_cam_y[n] = cd[n].y;
+    } else {
+      /* 7x7 の外へ出た軸だけ、はみ出し分カメラが追う
+       * (通常の 1 歩では 1 マス)。出ていない軸は動かさない。 */
+      if (dx > kDzFree) dz_cam_x[n] += dx - kDzFree;
+      if (dx < -kDzFree) dz_cam_x[n] += dx + kDzFree;
+      if (dy > kDzFree) dz_cam_y[n] += dy - kDzFree;
+      if (dy < -kDzFree) dz_cam_y[n] += dy + kDzFree;
+    }
+  }
+  *x = dz_cam_x[n];
+  *y = dz_cam_y[n];
+}
 
 namespace {
 
@@ -55,18 +144,19 @@ namespace {
  * のマンハッタン距離の昇順でなければならない (m57 の tsx/ssx と
  * 同じ前提を、表を生成することで満たす)。 */
 struct ScanOrder {
-    std::array<int, kViewCells> x;
-    std::array<int, kViewCells> y;
+    std::array<int, kMaxViewCells> x;
+    std::array<int, kMaxViewCells> y;
+    int count;
 };
 
 ScanOrder make_scan(int dx_min, int dx_max, int dy_min, int dy_max)
 {
-    std::array<std::pair<int, int>, kViewCells> cells{};
+    std::array<std::pair<int, int>, kMaxViewCells> cells{};
     int k = 0;
     for (int dy = dy_min; dy <= dy_max; dy++)
         for (int dx = dx_min; dx <= dx_max; dx++)
             cells[k++] = {dx, dy};
-    std::sort(cells.begin(), cells.end(),
+    std::sort(cells.begin(), cells.begin() + k,
               [](const std::pair<int, int> &a, const std::pair<int, int> &b) {
                   const int da = std::abs(a.first) + std::abs(a.second);
                   const int db = std::abs(b.first) + std::abs(b.second);
@@ -81,7 +171,8 @@ ScanOrder make_scan(int dx_min, int dx_max, int dy_min, int dy_max)
                   return a.first < b.first;
               });
     ScanOrder s = {};
-    for (int i = 0; i < kViewCells; i++) {
+    s.count = k;
+    for (int i = 0; i < k; i++) {
         s.x[i] = cells[i].first;
         s.y[i] = cells[i].second;
     }
@@ -102,33 +193,81 @@ const ScanOrder &scan_turn()
     return s;
 }
 
+/* デッドゾーン用: 目 (ex, ey) に近い順。is_visible11() が対象より
+ * 目に近いセルを参照する前提を保つ。 */
+ScanOrder make_scan_eye(int ex, int ey, int dx_min, int dx_max,
+                        int dy_min, int dy_max)
+{
+    std::array<std::pair<int, int>, kMaxViewCells> cells{};
+    int k = 0;
+    for (int oy = dy_min; oy <= dy_max; oy++)
+        for (int ox = dx_min; ox <= dx_max; ox++)
+            cells[k++] = {ox, oy};
+    std::sort(cells.begin(), cells.begin() + k,
+              [ex, ey](const std::pair<int, int> &a,
+                       const std::pair<int, int> &b) {
+                  const int da = std::abs(a.first - ex) + std::abs(a.second - ey);
+                  const int db = std::abs(b.first - ex) + std::abs(b.second - ey);
+                  if (da != db)
+                      return da < db;
+                  const int ma = std::max(std::abs(a.first - ex),
+                                          std::abs(a.second - ey));
+                  const int mb = std::max(std::abs(b.first - ex),
+                                          std::abs(b.second - ey));
+                  if (ma != mb)
+                      return ma < mb;
+                  if (a.second != b.second)
+                      return a.second < b.second;
+                  return a.first < b.first;
+              });
+    ScanOrder s = {};
+    s.count = k;
+    for (int i = 0; i < k; i++) {
+        s.x[i] = cells[i].first;
+        s.y[i] = cells[i].second;
+    }
+    return s;
+}
+
 } // namespace
 
 /* (dx, dy) のセルが視界に入るかを返す。phi_m57.cpp の is_visible()
  * と同じ規則 (壁 T_MIST の向こうは見えない)。 */
-static int is_visible11(int dx, int dy)
+static int view_tip_at(int ox, int oy)
 {
+    const int col = ox + cx11;
+    const int row = oy + cy11;
+    if (col < 0 || col >= vw11 || row < 0 || row >= vh11)
+        return 0;
+    return view11[row][col].tip;
+}
+
+static int is_visible11(int ox, int oy)
+{
+    /* 目からの相対で判定し、参照先はカメラ中心基準の view11 座標。 */
+    const int dx = ox - eye_ox;
+    const int dy = oy - eye_oy;
     const int d = std::abs(dx) + std::abs(dy);
 
     if (d < 2)
         return 1;		/* すぐ隣 */
     if (dx == 0) {			/* 前後方向 */
-        if (view11[dy + sp11 - fsign(dy)][dx + kCenter].tip & T_MIST)
+        if (view_tip_at(ox, oy - fsign(dy)) & T_MIST)
             return 0;
         return 1;
     }
     if (dy == 0) {			/* 横方向 */
-        if (view11[dy + sp11][dx + kCenter - fsign(dx)].tip & T_MIST)
+        if (view_tip_at(ox - fsign(dx), oy) & T_MIST)
             return 0;
         return 1;
     }
     /* 斜め */
-    if (d > 2 && view11[dy + sp11 - fsign(dy)][dx + kCenter - fsign(dx)].tip & T_MIST)
+    if (d > 2 && view_tip_at(ox - fsign(dx), oy - fsign(dy)) & T_MIST)
         return 0;
     /* 斜め続きの壁の向こうは見えない。ただし d == 3 は例外。 */
     if (d != 3 && /* <- 例外... */
-        view11[dy + sp11][dx + kCenter - fsign(dx)].tip & T_MIST &&
-        view11[dy + sp11 - fsign(dy)][dx + kCenter].tip & T_MIST)
+        view_tip_at(ox - fsign(dx), oy) & T_MIST &&
+        view_tip_at(ox, oy - fsign(dy)) & T_MIST)
         return 0;
     return 1;
 }
@@ -136,20 +275,38 @@ static int is_visible11(int dx, int dy)
 void   set_view11(int n)
 {
   int vox, voy, vd;
-  scene_origin(n, &vox, &voy, &vd);
+  view_origin(n, &vox, &voy, &vd);
   cmr11 = (cd[n].modef & MD_M57SOLID ? 0 : vd);
   const int blind = scene_active(n) ? 0 : TCN_BLIND(n);
   const ScanOrder *scan;
+  ScanOrder dz_scan;
+  eye_ox = 0;
+  eye_oy = 0;
+  vw11 = 11;
+  vh11 = 11;
+  cx11 = 5;
   if ((cd[n].modef & MD_M57SOLID) || chr_pos_psp_compati) {
-      scan = &scan_solid();
       sp11 = 5;
+      if (deadzone_active(n)) {
+          vw11 = kDzViewW;
+          vh11 = kDzViewH;
+          cx11 = kDzViewW / 2;
+          sp11 = kDzViewH / 2;
+          eye_ox = cd[n].x - vox;
+          eye_oy = voy - cd[n].y;
+          dz_scan = make_scan_eye(eye_ox, eye_oy, -cx11, vw11 - 1 - cx11,
+                                  -sp11, vh11 - 1 - sp11);
+          scan = &dz_scan;
+      } else {
+          scan = &scan_solid();
+      }
   } else {
       scan = &scan_turn();
       sp11 = 4;
   }
   mapset11.fill(nullptr);
   mapuse11.fill(0);
-  for (int i = 0; i < kViewCells; i++) {
+  for (int i = 0; i < scan->count; i++) {
       const int ox = scan->x[i];
       const int oy = scan->y[i];
 
@@ -208,16 +365,21 @@ void   set_view11(int n)
     }
 }
 
-#define MAX_PRINT_NPC 30
+/* 表示上限。通常 30 件、デッドゾーン 21x15 では 128 件まで送る。 */
+#define MAX_PRINT_NPC 128
+#define PRINT_LIMIT_NORMAL 30
 
-/* #m121 地図を送る。print_m81() と同じ差分判定・送信順序。 */
+/* #m121 (11x11) / #m315 (デッドゾーン 21x15) 地図を送る。
+ * 差分判定・送信順序は従来どおり。 */
 void   print_m121(int n, int f)
 {
-  static constexpr std::array<char, 4> dc = {'N', 'E', 'S', 'W'};
-  static constexpr std::array<char, 4> rdc = {'B', 'R', 'F', 'L'};
-  std::array<char, 512> buf{};
+  static constexpr std::array<char, 4> dc = {{'N', 'E', 'S', 'W'}};
+  static constexpr std::array<char, 4> rdc = {{'B', 'R', 'F', 'L'}};
+  std::array<char, 1024> buf{};
   /* 前回送った視界とキャラ一覧。接続ごとに保持する。 */
-  static std::array<std::array<std::array<MapData, 11>, 11>, MAX_NTTYS> last_view11{};
+  static std::array<std::array<std::array<MapData, kMaxViewW>, kMaxViewH>, MAX_NTTYS> last_view11{};
+  static std::array<int, MAX_NTTYS> last_vw{};
+  static std::array<int, MAX_NTTYS> last_vh{};
   /* last_npc は CPYSTR (strlcpy + sizeof) を使うため C 配列のまま。 */
   static char last_npc[MAX_NTTYS][MAX_PRINT_NPC][256];
   static std::array<int, MAX_NTTYS> last_npc_num{};
@@ -225,7 +387,10 @@ void   print_m121(int n, int f)
   int need_check;
   int k;
   int vox, voy, vd;
-  scene_origin(n, &vox, &voy, &vd);
+  const int dz = deadzone_active(n);
+  const char *prefix = dz ? "#m315" : "#m121";
+  const int print_limit = dz ? MAX_PRINT_NPC : PRINT_LIMIT_NORMAL;
+  view_origin(n, &vox, &voy, &vd);
 #if MAX_OBJECTS > 0
   static std::array<int, MAX_NTTYS> obj_start_num{};
 #endif
@@ -248,18 +413,26 @@ void   print_m121(int n, int f)
   }
 
   set_view11(n);
-  if (!mapdata_view_equal(&(last_view11[n][0][0]), &(view11[0][0]), 11 * 11)) {
+  if (last_vw[n] != vw11 || last_vh[n] != vh11) {
     need_check = 1;
-    mapdata_view_copy(&(last_view11[n][0][0]), &(view11[0][0]), 11 * 11);
+    last_vw[n] = vw11;
+    last_vh[n] = vh11;
+    last_npc_num[n] = 0;
+  }
+  for (int r = 0; r < vh11; r++) {
+    if (!mapdata_view_equal(&(last_view11[n][r][0]), &(view11[r][0]), vw11)) {
+      need_check = 1;
+      mapdata_view_copy(&(last_view11[n][r][0]), &(view11[r][0]), vw11);
+    }
   }
 
   k = 0;
 
 #if MAX_OBJECTS > 0
   /* 背景オブジェ。 */
-  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC && (!scene_active(n) || scene_flag(n, SCENE_SHOW_OBJ)); y--)
-    for (int x = -5; x <= 5 && k < MAX_PRINT_NPC; x++) {
-      if (view11[y + sp11][x + 5].tip == T_UNKNOWN)
+  for (int y = vh11 - 1 - sp11; y >= -sp11 && k < print_limit && (!scene_active(n) || scene_flag(n, SCENE_SHOW_OBJ)); y--)
+    for (int x = -cx11; x <= vw11 - 1 - cx11 && k < print_limit; x++) {
+      if (view11[y + sp11][x + cx11].tip == T_UNKNOWN)
          continue;
 
       const int xx = vox + px[cmr11] * y - py[cmr11] * x;
@@ -276,8 +449,8 @@ void   print_m121(int n, int f)
          continue;
 
       snprintf(buf.data(), buf.size(),
-        "#m121 O B%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
-        obj, x + 5, 10 - sp11 - y,
+        "%s O B%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+        prefix, obj, x + cx11, vh11 - 1 - sp11 - y,
         (od[obj].dir & OD_TRACE) ?
             rdc[(((std::abs(y) > std::abs(x)) ? (y >= 0 ? 0 : 2) : (x > 0 ? 1 : 3)) + od[obj].dir) & OD_DIRECTION] : /* 観測者との位置関係による向き */
         ((od[obj].dir & OD_CONSTDIR) ?
@@ -299,18 +472,18 @@ void   print_m121(int n, int f)
 #endif
 
   /* キャラ。行頭 6 バイト (O 行の識別子と番号) は比較から除く。 */
-  for (int y = 0; y < 11 && k < MAX_PRINT_NPC; y++)
-    for (int x = 0; x < 11 && k < MAX_PRINT_NPC; x++) {
+  for (int y = 0; y < vh11 && k < print_limit; y++)
+    for (int x = 0; x < vw11 && k < print_limit; x++) {
       int l = 0;
-      for (int i = 0; i < opt_onespace && k < MAX_PRINT_NPC; i++) {
-        const int j = view11[10 - y][x].chr[i] - 1;
+      for (int i = 0; i < opt_onespace && k < print_limit; i++) {
+        const int j = view11[vh11 - 1 - y][x].chr[i] - 1;
         if (j < 0)
           continue;
         if (((cd[j].name[0] != ' ' && !TCN_VANISH(j))
                  || cd[n].at == AT_VISIBLE)) {
           snprintf(buf.data(), buf.size(),
-            "#m121 O C%04x:%01i %01i %c %-31s %02x %-15s %c %02x %06x \n",
-            j, x, y,
+            "%s O C%04x:%01i %01i %c %-31s %02x %-15s %c %02x %06x \n",
+            prefix, j, x, y,
             rdc[(4 + cd[j].d - cmr11) & 3], cd[j].name,
             (!(cd[j].st) && CN_GASIFY(j) >= 60 ? ST_GASIFY : cd[j].st),
             CHRGRA(j),
@@ -334,16 +507,16 @@ void   print_m121(int n, int f)
 
   /* 幻影ビュー: 仮想アクターをキャラ行として合成する */
   if (scene_active(n)) {
-    for (int ai = 0; ai < SCENE_MAX_ACTORS && k < MAX_PRINT_NPC; ai++) {
+    for (int ai = 0; ai < SCENE_MAX_ACTORS && k < print_limit; ai++) {
       SceneActor *a = &(scene_view[n].actors[ai]);
       int sx, sy;
       if (!scene_actor_screen(n, ai, cmr11, sp11, 5, 11, &sx, &sy))
         continue;
-      if (view11[10 - sy][sx].tip == T_UNKNOWN)
+      if (view11[vh11 - 1 - sy][sx].tip == T_UNKNOWN)
         continue;
       snprintf(buf.data(), buf.size(),
-        "#m121 O C%04x:%01i %01i %c %-31s 00 %-15s %c %02x %06x \n",
-        0x6000 + ai, sx, sy, rdc[(4 + a->d - cmr11) & 3], a->name,
+        "%s O C%04x:%01i %01i %c %-31s 00 %-15s %c %02x %06x \n",
+        prefix, 0x6000 + ai, sx, sy, rdc[(4 + a->d - cmr11) & 3], a->name,
         a->gname, a->debu ? '*' : '#', 0, 0);
       if (need_check || last_npc_num[n] <= k ||
           std::strcmp(last_npc[n][k] + 6, buf.data() + 6)) {
@@ -360,15 +533,15 @@ void   print_m121(int n, int f)
    * メッセージは出る)。キャラ行の後・obj_start_num 確定前に
    * 入れるので、エフェクト再描画で上書きされない。 */
   if (!(cd[n].modef & MD_EDGE)) {
-    for (int sy = 0; sy < 11 && k < MAX_PRINT_NPC; sy++)
-      for (int sx = 0; sx < 11 && k < MAX_PRINT_NPC; sx++) {
-        const MapData *cell = &(view11[10 - sy][sx]);
+    for (int sy = 0; sy < vh11 && k < print_limit; sy++)
+      for (int sx = 0; sx < vw11 && k < print_limit; sx++) {
+        const MapData *cell = &(view11[vh11 - 1 - sy][sx]);
         int ox, oy, xx, yy, robj, axis;
 
         if (cell->tip == T_UNKNOWN)
           continue;
-        ox = sx - 5;
-        oy = (10 - sy) - sp11;
+        ox = sx - cx11;
+        oy = (vh11 - 1 - sy) - sp11;
         xx = vox + px[cmr11] * oy - py[cmr11] * ox;
         yy = voy + py[cmr11] * oy + px[cmr11] * ox;
         if (xx < 0 || xx >= world_w || yy < 0 || yy >= world_h)
@@ -377,7 +550,7 @@ void   print_m121(int n, int f)
         if (robj >= 0 && od[robj].gname != nullptr &&
             !(od[robj].dir & OD_EFFECT))
           continue;
-        for (axis = 0; axis < 2 && k < MAX_PRINT_NPC; axis++) {
+        for (axis = 0; axis < 2 && k < print_limit; axis++) {
           int code = axis ? cell->edge_d : cell->edge_r;
           const char *gname;
           char gdir;
@@ -386,8 +559,8 @@ void   print_m121(int n, int f)
             continue;
           edge_synth_graphic(code, axis, &gname, &gdir);
           snprintf(buf.data(), buf.size(),
-                   "#m121 O B%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
-                   0x8000 | (axis << 14) | ((yy & 0x7f) << 7) | (xx & 0x7f),
+                   "%s O B%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+                   prefix, 0x8000 | (axis << 14) | ((yy & 0x7f) << 7) | (xx & 0x7f),
                    sx, sy, gdir, "", gname, '*', OT_STATUE);
           if (need_check || last_npc_num[n] <= k ||
               std::strcmp(last_npc[n][k] + 6, buf.data() + 6)) {
@@ -410,9 +583,9 @@ void   print_m121(int n, int f)
 
 #if MAX_OBJECTS > 0
   /* エフェクトオブジェ。 */
-  for (int y = 10 - sp11; y >= -sp11 && k < MAX_PRINT_NPC && !scene_active(n); y--)
-    for (int x = -5; x <= 5 && k < MAX_PRINT_NPC; x++) {
-      if (view11[y + sp11][x + 5].tip == T_UNKNOWN)
+  for (int y = vh11 - 1 - sp11; y >= -sp11 && k < print_limit && !scene_active(n); y--)
+    for (int x = -cx11; x <= vw11 - 1 - cx11 && k < print_limit; x++) {
+      if (view11[y + sp11][x + cx11].tip == T_UNKNOWN)
          continue;
 
       const int xx = vox + px[cmr11] * y - py[cmr11] * x;
@@ -429,8 +602,8 @@ void   print_m121(int n, int f)
          continue;
 
       snprintf(buf.data(), buf.size(),
-        "#m121 O F%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
-        obj, x + 5, 10 - sp11 - y,
+        "%s O F%04x:%01i %01i %c %-31s 00 %-15s %c %02x \n",
+        prefix, obj, x + cx11, vh11 - 1 - sp11 - y,
         (od[obj].dir & OD_TRACE) ?
             rdc[(((std::abs(y) > std::abs(x)) ? (y >= 0 ? 0 : 2) : (x > 0 ? 1 : 3)) + od[obj].dir) & OD_DIRECTION] : /* 観測者との位置関係による向き */
         ((od[obj].dir & OD_CONSTDIR) ?
@@ -482,16 +655,27 @@ void   print_m121(int n, int f)
     }
   }
 
-  /* 行頭 "#m121 M %c %08lx:" は 19 バイト。セルは 2 バイトずつ、
-   * 行ごとに 22 バイトで 242 バイト。末尾に " \n" を付ける。 */
-  snprintf(buf.data(), buf.size(), "#m121 M %c %08lx:", dc[(cd[n].modef & MD_M57SOLID) ? cd[n].d : vd], std::time(nullptr) + tslide * 60 * 60);
-  for (int y = 0; y < 11; y++)
-    for (int x = 0; x < 11; x++) {
-      dd_m57(buf.data() + 19 + y * 22 + x * 2, &(view11[10 - y][x]), 0x8);
+  /* デッドゾーン: 自キャラの画面内位置と、前回送ったカメラ
+   * からの移動量を先に知らせる。snap=1 はスライド無し。 */
+  if (dz) {
+    const int cdx = dz_sent_valid[n] ? dz_cam_x[n] - dz_sent_x[n] : 0;
+    const int cdy = dz_sent_valid[n] ? dz_cam_y[n] - dz_sent_y[n] : 0;
+    snprintf(buf.data(), buf.size(), "#m315 C %d %d %d %d %d\n",
+             cx11 + (cd[n].x - vox), (vh11 / 2) + (cd[n].y - voy),
+             cdx, cdy, dz_sent_valid[n] ? 0 : 1);
+    check_write(n, buf.data());
+  }
+
+  /* 行頭 "#m121 M %c %08lx:" / "#m315 M ..." はどちらも 19 バイト。
+   * セルは 2 バイトずつ vw11*vh11 組。末尾に " \n" を付ける。 */
+  snprintf(buf.data(), buf.size(), "%s M %c %08lx:", prefix, dc[(cd[n].modef & MD_M57SOLID) ? cd[n].d : vd], (unsigned long)(std::time(nullptr) + tslide * 60 * 60));
+  for (int y = 0; y < vh11; y++)
+    for (int x = 0; x < vw11; x++) {
+      dd_m57(buf.data() + 19 + (y * vw11 + x) * 2, &(view11[vh11 - 1 - y][x]), 0x8);
     }
-  buf[261] = ' ';
-  buf[262] = '\n';
-  buf[263] = 0;
+  buf[19 + vw11 * vh11 * 2] = ' ';
+  buf[20 + vw11 * vh11 * 2] = '\n';
+  buf[21 + vw11 * vh11 * 2] = 0;
   check_write(n, buf.data());
 
   /* 高さ行 (PHIDM NEO v1.13): #ex-switch height=1 を申告した
@@ -499,11 +683,12 @@ void   print_m121(int n, int f)
    * '0'=通常 '1'..'3'=丘 '9'=窪地。見えないセルは '0'。 */
   if (cd[n].modef & MD_HEIGHT) {
     char *hp = buf.data();
-    std::memcpy(hp, "#m121 H ", 8);
+    std::memcpy(hp, prefix, 5);
+    std::memcpy(hp + 5, " H ", 3);
     hp += 8;
-    for (int y = 0; y < 11; y++)
-      for (int x = 0; x < 11; x++) {
-        const MapData *hd = &(view11[10 - y][x]);
+    for (int y = 0; y < vh11; y++)
+      for (int x = 0; x < vw11; x++) {
+        const MapData *hd = &(view11[vh11 - 1 - y][x]);
         *hp++ = ((hd->tip & TMASK) == T_UNKNOWN) ? '0' : dd_height_char(hd->height);
       }
     *hp++ = '\n';
@@ -518,11 +703,12 @@ void   print_m121(int n, int f)
   if (cd[n].modef & MD_EDGE) {
     char *ep = buf.data();
 
-    std::memcpy(ep, "#m121 E ", 8);
+    std::memcpy(ep, prefix, 5);
+    std::memcpy(ep + 5, " E ", 3);
     ep += 8;
-    for (int y = 0; y < 11; y++)
-      for (int x = 0; x < 11; x++) {
-        const MapData *ed = &(view11[10 - y][x]);
+    for (int y = 0; y < vh11; y++)
+      for (int x = 0; x < vw11; x++) {
+        const MapData *ed = &(view11[vh11 - 1 - y][x]);
 
         if (ed->tip == T_UNKNOWN) {
           *ep++ = '0';
@@ -540,8 +726,13 @@ void   print_m121(int n, int f)
   for (k = 0; k < last_npc_num[n]; k++)
     check_write(n, last_npc[n][k]);
 
-  snprintf(buf.data(), buf.size(), "#m121 .\n");
+  snprintf(buf.data(), buf.size(), "%s .\n", prefix);
   check_write(n, buf.data());
+  if (dz) {
+    dz_sent_x[n] = dz_cam_x[n];
+    dz_sent_y[n] = dz_cam_y[n];
+    dz_sent_valid[n] = 1;
+  }
 
   if (!scene_active(n) && (map[cd[n].y][cd[n].x].tip & T_MESSAGE)) {
     if (f & MD_BOARD) {
