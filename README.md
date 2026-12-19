@@ -7,7 +7,7 @@ Phantasmal Island（Philly）用ゲームサーバ `phi_dm`
 ## PHIDM_NEO（公開版）について
 
 このリポジトリは PHIDM_NEO のソース一式です。現在の公開版は
-**v2.7.0** で、内容は次のとおりです。
+**v2.8.0** で、内容は次のとおりです。
 
 - サーバ本体の全 16 モジュールを C++ 化し、潜在バグ 9 件を修正
 - 11x11 マップ対応（`#ex-map size=121`、NeoPHI 等の対応クライアント向け。
@@ -38,6 +38,11 @@ Phantasmal Island（Philly）用ゲームサーバ `phi_dm`
   プレイヤー個別の切り替え、スイッチ動作 71 による
   時間帯・マップチップの上書き。詳細は `man/phifd.man` と
   `man/phiswt.man`）
+- 新マップ（視界 21x15、中央 7x7 固定・出た軸だけ 1 マス追従の
+  デッドゾーンカメラ。`phi.td` の `:U` に `NM` を指定した世界で
+  北固定の時だけ `#ex-map size=315` / `#m315` が有効になり、
+  NM の無い世界では size=121（11x11）へ自動で落とす。
+  詳細は `man/phitd.man` の NM と `man/phi_dm.man`）
 
 すぐ動かしたい場合は、Releases から `PHIDM_NEO.zip` を
 ダウンロードしてください。ビルド済みの `phi_dm` と
