@@ -180,6 +180,11 @@ time_t abstime;
 struct tm *sttime;
 char   timestr[32];
 int    dsec = 0;
+int    dsec_minute_tick = 0; /* 分の境界を跨いだ tick で立つ。HP自然回復など
+				旧 dsec == 0 条件の処理はこれで発火させる。
+				dsec のリセット値は壁時計の秒×10 で、周期が
+				100ms を超えると 0 にならず、dsec == 0 の瞬間を
+				毎分飛ばして回復が止まってしまうため */
 int    min = 0;
 int    hour = 0;
 int    oldh = 0; /* bug fix 20021130 */
@@ -471,8 +476,14 @@ int    main(int argc, char **argv)
 	  sttime = (struct tm *) localtime(&abstime);
 	  /* tick 数えのずれを壁時計へ合わせ直す。条件91は分の境界を
 	   * 跨いだ分について1回だけ評価され、停止中に過ぎた分は
-	   * 再生しない (敵・アイテム出現の再発火防止)。 */
+	   * 再生しない (敵・アイテム出現の再発火防止)。
+	   * リセット値が 0 にならない分でも HP自然回復などが
+	   * 欠けないよう、分の境界を跨いだ印を立てておく。
+	   * 同じ分の中で再度ここへ来た場合 (周期が速い場合) は
+	   * 立てないので、二重回復にはならない。 */
 	  dsec = sttime->tm_sec * 10;
+	  if (sttime->tm_min != min)
+	    dsec_minute_tick = 1;
 	  min = sttime->tm_min;
 	  CPYSTR(timestr, (char *) asctime(sttime));
 	  min_proc();
@@ -579,7 +590,8 @@ int    main(int argc, char **argv)
 	/* 同じ型の編集用の変数になってしまっているから。	  */
 	if (cd[n].type) {
 	  /* 時間当り送信量の平均化(微々たる物だが) 20020516 */
-	  if(n < MAX_NTTYS && dsec / 10 == n % 60) {
+	  if(n < MAX_NTTYS && (dsec / 10 == n % 60 ||
+		      (dsec_minute_tick && n % 60 < dsec / 10))) {
 		CN_LAG(n) = -1;  /* 負の場合はラグの測定 */
 		check_write(n, "#lag\n");
 	  }
@@ -591,11 +603,11 @@ int    main(int argc, char **argv)
 		  kill_self_msg(n, DMM_KILL_SELF_POISON);
 		} else if (TCN_REGENE(n))
 		  hp_dmg(n, cd[n].mhp / 100 + 1, 0);
-		else if (dsec == 0) {
+		else if (dsec_minute_tick) {
 		  hp_dmg(n, cd[n].mhp / 100 + 1, 0);
 		}
 	  }
-	  if (dsec == 0) { /* bug fixed 20000302 */
+	  if (dsec_minute_tick) { /* bug fixed 20000302 */
 		if (cd[n].exp < 99999998) {
 			cd[n].exp++; /* add for idling skill down 20020507 */
 			if (cd[n].exp % 10 == 0) /* Bugfix for レベルアップ表示 by NEO 2008/04/29 */
@@ -616,7 +628,7 @@ int    main(int argc, char **argv)
 		  kill_self_msg(n, DMM_KILL_SELF_PANIC);
 		} else if (TCN_WILL(n))
 		  mp_dmg(n, cd[n].mmp / 1000 + 1, 0);
-		else if (dsec % 60 == 0)
+		else if (dsec % 60 == 0 || dsec_minute_tick)
 		  mp_dmg(n, cd[n].mmp / 1000 + 1, 0);
 	  }
 	  for (i = 0; i <= NORMAL_CN; i++) {
@@ -726,7 +738,10 @@ int    main(int argc, char **argv)
 		  pet_tick(n);  /* PHIDM NEO extension: pet system */
 		}
 	}
-	if(dsec % 100 == 0) cooldown_check();
+	if(dsec % 100 == 0 || dsec_minute_tick) cooldown_check();
+	if (dsec % 10 == 0)
+	  dsec_minute_tick = 0; /* 毎秒処理が済んだ tick で印を消す。
+				   済んでいない tick では持ち越す */
 
 	for (n = MAX_NTTYS; n < enmax; n++) {
 	  if (cd[n].wt > 0)
